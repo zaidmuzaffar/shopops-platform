@@ -6,7 +6,7 @@
 # image is rebuilt only once a week: in November 2026 it stayed on a vulnerable nginx for a
 # week and Trivy blocked every pull request. The official image starts as root, so the RUN
 # step below makes it run unprivileged with the same changes nginx-unprivileged makes.
-FROM nginx:stable-alpine-slim
+FROM nginx:stable-alpine-slim AS runtime
 
 # Patch OS packages, then: no "user" directive (the master process is not root), PID file and
 # temporary files in /tmp instead of root-owned paths.
