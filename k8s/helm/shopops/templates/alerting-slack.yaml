@@ -1,0 +1,68 @@
+{{- with .Values.alerting.slack }}
+{{- if and $.Values.monitoring.enabled .sealedWebhookURL }}
+# Alert notifications (phase 8). Alertmanager from kube-prometheus-stack posts the ShopOps
+# alerts, and any failed job (the backup or the restore test), to a Slack channel. Added
+# after a missed backup was noticed only by chance (docs/postmortems/2026-11-25-missed-backup.md).
+# Telegram was the first plan, but it is blocked in Pakistan, where this cluster runs.
+#
+# The webhook URL is the only secret, so it is a SealedSecret like the database password.
+apiVersion: bitnami.com/v1alpha1
+kind: SealedSecret
+metadata:
+  name: shopops-slack
+  labels:
+    app: alerting
+    {{- include "shopops.labels" $ | nindent 4 }}
+spec:
+  encryptedData:
+    webhook-url: {{ .sealedWebhookURL | quote }}
+  template:
+    metadata:
+      name: shopops-slack
+      labels:
+        app: alerting
+        {{- include "shopops.podLabels" $ | nindent 8 }}
+---
+# kube-prometheus-stack's Alertmanager picks this up because of the release label
+# (k8s/monitoring/values.yaml). The operator also adds namespace="{{ $.Release.Namespace }}" to the
+# route, so only alerts from this namespace can reach this channel.
+apiVersion: monitoring.coreos.com/v1alpha1
+kind: AlertmanagerConfig
+metadata:
+  name: shopops-slack
+  labels:
+    release: {{ $.Values.monitoring.prometheusRelease }}
+    {{- include "shopops.labels" $ | nindent 4 }}
+spec:
+  route:
+    receiver: slack
+    matchers:
+      - name: alertname
+        matchType: "=~"
+        value: "ShopOps.*|KubeJobFailed"
+    groupBy: ["alertname"]
+    groupWait: 30s        # wait a little, so alerts that fire together arrive as one message
+    groupInterval: 5m
+    repeatInterval: 4h    # remind every 4 hours while an alert keeps firing
+  receivers:
+    - name: slack
+      slackConfigs:
+        - apiURL:
+            name: shopops-slack
+            key: webhook-url
+          sendResolved: true   # also post when it is fixed (green instead of red)
+          # Alertmanager templates, kept away from Helm by the backquotes. Slack needs &, < and >
+          # escaped in message text. The title links to the alert's runbook once it has one.
+          title: {{`'{{ .Status | toUpper }}: {{ .GroupLabels.alertname }}'`}}
+          titleLink: {{`'{{ (index .Alerts 0).Annotations.runbook_url }}'`}}
+          text: |-
+            {{`{{ range .Alerts -}}
+            {{ if eq .Status "firing" }}🔥{{ else }}✅{{ end }} *{{ .Labels.alertname }}*{{ with .Labels.severity }} ({{ . }}){{ end }}
+            {{ .Annotations.summary | reReplaceAll "&" "&amp;" | reReplaceAll "<" "&lt;" | reReplaceAll ">" "&gt;" }}
+            {{- with .Annotations.description }}
+            {{ . | reReplaceAll "&" "&amp;" | reReplaceAll "<" "&lt;" | reReplaceAll ">" "&gt;" }}
+            {{- end }}
+
+            {{ end -}}`}}
+{{- end }}
+{{- end }}

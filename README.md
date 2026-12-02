@@ -29,6 +29,7 @@ The application itself is deliberately small. The interesting part is everything
                                            daily pg_dump backups (CronJob) + restore test
 
  Prometheus ── scrapes api /metrics every 30 s, evaluates 4 alert rules ──▶ Grafana dashboard
+     └─ firing alerts ──▶ Alertmanager ──▶ Slack (phone)
 
  Terraform ──▶ AWS: VPC (2 AZs, no NAT gateway) · tiered security groups ·
                S3 state with locking · GitHub OIDC role · budget alerts
@@ -120,7 +121,7 @@ echo -n 'changeme123' | kubeseal --raw --namespace shopops --name shopops-db
 #    first; the second issues and renews its HTTPS certificate)
 helm repo add prometheus-community https://prometheus-community.github.io/helm-charts
 helm install monitoring prometheus-community/kube-prometheus-stack -n monitoring --create-namespace \
-  --set alertmanager.enabled=false --set prometheus.prometheusSpec.retention=2d
+  -f k8s/monitoring/values.yaml
 helm install cert-manager oci://quay.io/jetstack/charts/cert-manager --version v1.21.3 \
   -n cert-manager --create-namespace --set crds.enabled=true
 
@@ -148,6 +149,26 @@ Without Argo CD, install the chart directly: `helm install shopops k8s/helm/shop
 | `ShopOpsApiHighErrorRate` | more than 5% of requests fail (5xx) for 5 minutes | warning |
 | `ShopOpsApiSlow` | p95 latency is above 500 ms for 10 minutes | warning |
 | `ShopOpsBackupMissing` | no successful database backup for 26 hours | warning |
+
+**Alerts on your phone.** Alertmanager posts these alerts, and any failed job (the backup or the restore test), to a Slack channel: red when they fire, green when they are resolved. The webhook URL is a SealedSecret like the database password. (Telegram was the first plan, but it is blocked in Pakistan.) To send them to your own Slack:
+
+```bash
+# 1. Create a free Slack workspace with an #alerts channel. At https://api.slack.com/apps:
+#    Create New App → From scratch → Incoming Webhooks → On → Add New Webhook → #alerts.
+#    Copy the webhook URL: it is a secret.
+read -s SLACK_URL                                 # paste the URL; nothing is shown
+curl -s -X POST -H 'Content-type: application/json' --data '{"text":"Hello from ShopOps"}' "$SLACK_URL"; echo
+#    -> "ok", and the message appears in #alerts
+echo -n "$SLACK_URL" | kubeseal --raw --namespace shopops --name shopops-slack
+unset SLACK_URL
+#    -> put the sealed value into alerting.slack.sealedWebhookURL in k8s/helm/shopops/values.yaml
+#    In the Slack app, set #alerts to notify on "All new messages" to get push notifications.
+
+# 2. Once Argo CD has synced, send a test alert straight to Alertmanager:
+kubectl -n monitoring exec alertmanager-monitoring-kube-prometheus-alertmanager-0 -c alertmanager -- \
+  amtool alert add alertname=ShopOpsTest namespace=shopops severity=warning \
+  --annotation=summary="Test alert" --alertmanager.url=http://localhost:9093
+```
 
 **HTTPS.** cert-manager issues the site certificate and renews it before it expires. On a local cluster it is signed by a small CA the chart creates; in the cloud a Let's Encrypt issuer takes its place, and the Ingress stays the same. Plain HTTP only redirects to HTTPS.
 
@@ -193,7 +214,8 @@ compose.yaml      Local stack (db, api, web)
 .github/          CI workflow: tests, image builds, Trivy scan, Terraform plan
 infra/            Terraform for AWS (phase 3)
 k8s/base/         Plain Kubernetes manifests with Kustomize (phase 4)
-k8s/helm/shopops  Helm chart: app, alerts, dashboard, backups, sealed secret, TLS (phases 4–7)
+k8s/helm/shopops  Helm chart: app, alerts, dashboard, backups, sealed secret, TLS (phases 4–8)
+k8s/monitoring    Settings for the monitoring stack: Prometheus, Grafana, Alertmanager (phases 6, 8)
 argocd/           Argo CD application (phase 5)
 loadtest/         k6 load test (phase 7)
 docs/             Phase notes and postmortems; the runbook comes in phase 8
