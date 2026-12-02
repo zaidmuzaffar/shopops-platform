@@ -73,3 +73,11 @@ podDisruptionBudget:
 monitoring:
   enabled: true                   # ServiceMonitor, alert rules and Grafana dashboard (needs kube-prometheus-stack)
   prometheusRelease: monitoring   # kube-prometheus-stack only picks up objects labelled release=<its Helm release name>
+
+# Alert notifications to Slack, sent by Alertmanager (phase 8). Empty = send nothing.
+# How to get the value: "Alerts on your phone" in the README.
+alerting:
+  slack:
+    # The channel's incoming-webhook URL, sealed for this cluster (safe to commit):
+    #   echo -n "$SLACK_URL" | kubeseal --raw --namespace shopops --name shopops-slack
+    sealedWebhookURL: "AgBr+pl0I5YCcGNhfzJxt/hbYlE1D7UJklxLONrCvvwvqg5zCZA5EqnnpJDZAP4uFnkUo0pu+GiMNODfG5tGRDXQKPJI4x7nOh75I8ehY7bSgugCUQRVeiNshNu6SAXKRAqmeiFHBpe4+qPr1UaboIXirpI4E7CEADV7Fm397bCeVks6Z/22sg45gIk5cZdJuvyNDKEVrvMyTZ2/A2Bo6fkDK+UG4/Bdh21Ds+nD8kphsj4vLq/J/EcF9TEHCokENVhaBD6YO5UHBVmj+17KThxr7SM0mzKYWCK9MofMtM1luGmdvKjo9KCJAMtUQwrj8Tz9Tl9figmVW88OaVWTrPV/XmThBkwZKpmPv7g8E+84JJDmx0nt0Eq3WEohm3NPPkF8ivutc/6JCvd/p7kDWNsO1/lUB5Iyagvgj/rq75DkTxQOGEEhDu5BL86I7z7as5i483LztxuxCWVc1eYQ1rgXaacqKbJNEdRXZj4ku6yOkK07fTMjNVC0I5KRh26QU1mbzkSdBFke3H2/JBrCnUbIBRyeOjN6cA2PY9kRqZRxMiLUtEvDbZvcj44EwP+A8ExWUJjzHJFWax8sn++etmBUbYeXQ8z9eWOA4LTBS5vDkdnmEVCHwBZPa4+7y75r4t4SNEXJgZMA+/UmTvrkmPQwlaWkIDzWCSGaN6loIXL6GAJT3/UaMQuiyiJBTNZbZiLsNwdQOQ+13Mownd/0iDDvfncIMfX1gkdb40a0WZhXJYFvp4NTfxwcJ5XOB7RsQlHTnHX1JO7h9sAZgn1D2UIioFFJxd8Jdz5GbD+K6dzPPlA="

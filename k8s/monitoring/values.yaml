@@ -1,0 +1,22 @@
+# Settings for kube-prometheus-stack, the monitoring stack the ShopOps chart plugs into
+# (Prometheus and Grafana since phase 6, Alertmanager since phase 8). No secrets in here.
+#
+#   helm upgrade --install monitoring prometheus-community/kube-prometheus-stack \
+#     -n monitoring --create-namespace -f k8s/monitoring/values.yaml
+
+prometheus:
+  prometheusSpec:
+    retention: 2d          # a laptop cluster: two days of metrics is plenty
+
+alertmanager:
+  enabled: true
+  alertmanagerSpec:
+    # Only use AlertmanagerConfig objects labelled for this release, from any namespace.
+    # The ShopOps chart ships one that sends alerts to Slack.
+    alertmanagerConfigSelector:
+      matchLabels:
+        release: monitoring
+    alertmanagerConfigNamespaceSelector: {}
+    resources:
+      requests: { cpu: 10m, memory: 32Mi }
+      limits: { memory: 64Mi }
