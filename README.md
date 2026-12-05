@@ -152,7 +152,7 @@ Without Argo CD, install the chart directly: `helm install shopops k8s/helm/shop
 | `ShopOpsBackupLate` | the daily backup is more than an hour past its slot and has not started | warning |
 | `ShopOpsBackupMissing` | no successful database backup for 26 hours | warning |
 
-What to do when one fires, and how to run backups, restore tests, a restore of the live database and silences by hand, is in the [runbook](docs/runbook.md). Each alert, and each Slack message, links to its section.
+What to do when one fires, and how to run backups, restore tests, a restore of the live database and silences by hand, is in the [runbook](docs/runbook.md). Each alert, and each Slack message, links to its section. Both were tested by breaking the API and the database on purpose: see the [game day report](docs/game-days/2026-12-05.md), which found a crash on database loss, a silent-outage gap in the alerts and a misleading runbook row, all fixed the same day.
 
 **Alerts on your phone.** Alertmanager posts these alerts, and any failed job (a backup, the restore test or a restore), to a Slack channel: red when they fire, green when they are resolved. The webhook URL is a SealedSecret like the database password. (Telegram was the first plan, but it is blocked in Pakistan.) To send them to your own Slack:
 
@@ -222,7 +222,7 @@ k8s/helm/shopops  Helm chart: app, alerts, dashboard, backups, sealed secret, TL
 k8s/monitoring    Settings for the monitoring stack: Prometheus, Grafana, Alertmanager (phases 6, 8)
 argocd/           Argo CD application (phase 5)
 loadtest/         k6 load test (phase 7)
-docs/             Phase notes, the runbook and postmortems
+docs/             Phase notes, the runbook, postmortems and game day reports
 ```
 
 ## Author

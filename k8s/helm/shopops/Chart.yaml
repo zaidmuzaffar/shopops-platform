@@ -2,5 +2,5 @@ apiVersion: v2
 name: shopops
 description: ShopOps inventory platform (PostgreSQL + Node.js API + Nginx web) for Kubernetes
 type: application
-version: 0.8.0        # version of this chart (0.8.0: game day fixes: database alert, readiness-based API alert, live restore job)
+version: 0.8.1        # version of this chart (0.8.1: the API alert no longer fires after laptop sleep)
 appVersion: "0.6.0"   # version of the application it deploys (0.6.0: the API survives a database outage)
