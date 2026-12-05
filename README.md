@@ -28,7 +28,7 @@ The application itself is deliberately small. The interesting part is everything
                                   └─ db    PostgreSQL StatefulSet + persistent volume
                                            daily pg_dump backups (CronJob) + restore test
 
- Prometheus ── scrapes api /metrics every 30 s, evaluates 5 alert rules ──▶ Grafana dashboard
+ Prometheus ── scrapes api /metrics every 30 s, evaluates 6 alert rules ──▶ Grafana dashboard
      └─ firing alerts ──▶ Alertmanager ──▶ Slack (phone)
 
  Terraform ──▶ AWS: VPC (2 AZs, no NAT gateway) · tiered security groups ·
@@ -97,16 +97,16 @@ Open **http://localhost:8080**. Logs: `docker compose logs -f api`. Stop: `docke
 
 ## Run on Kubernetes (k3d)
 
-Needs Docker, [k3d](https://k3d.io), `kubectl` and `helm`. Everything runs on your machine.
+Needs Docker, [k3d](https://k3d.io), `kubectl` and `helm`. Everything runs on your machine. On a Mac, run `setopt interactivecomments` in the terminal first: the blocks below contain `#` comments, and zsh otherwise runs them as part of the command.
 
 ```bash
 # 1. Local cluster (1 server + 1 agent), ingress on localhost:8081 (HTTP) and :8443 (HTTPS)
 k3d cluster create shopops --agents 1 -p "8081:80@loadbalancer" -p "8443:443@loadbalancer"
 
 # 2. Build the images and load them into the cluster (no registry needed)
-docker build -t shopops-api:0.5.0 app/api
-docker build -t shopops-web:local app/web
-k3d image import shopops-api:0.5.0 shopops-web:local -c shopops
+docker build -t shopops-api:0.6.0 app/api
+docker build -t shopops-web:0.6.0 app/web
+k3d image import shopops-api:0.6.0 shopops-web:0.6.0 -c shopops
 
 # 3. Namespace, Sealed Secrets, and the database password sealed for YOUR cluster
 #    (the value in values.yaml opens only on the cluster it was sealed for; letters and numbers only)
@@ -145,15 +145,16 @@ Without Argo CD, install the chart directly: `helm install shopops k8s/helm/shop
 
 | Alert | Fires when | Severity |
 |---|---|---|
-| `ShopOpsApiUnavailable` | no API pod is reachable for 2 minutes | critical |
+| `ShopOpsApiUnavailable` | no API pod is ready to take traffic for 2 minutes | critical |
+| `ShopOpsDatabaseDown` | the database pod is not ready for 2 minutes | critical |
 | `ShopOpsApiHighErrorRate` | more than 5% of requests fail (5xx) for 5 minutes | warning |
 | `ShopOpsApiSlow` | p95 latency is above 500 ms for 10 minutes | warning |
 | `ShopOpsBackupLate` | the daily backup is more than an hour past its slot and has not started | warning |
 | `ShopOpsBackupMissing` | no successful database backup for 26 hours | warning |
 
-What to do when one fires, and how to run backups, restore tests and silences by hand, is in the [runbook](docs/runbook.md). Each alert, and each Slack message, links to its section.
+What to do when one fires, and how to run backups, restore tests, a restore of the live database and silences by hand, is in the [runbook](docs/runbook.md). Each alert, and each Slack message, links to its section.
 
-**Alerts on your phone.** Alertmanager posts these alerts, and any failed job (the backup or the restore test), to a Slack channel: red when they fire, green when they are resolved. The webhook URL is a SealedSecret like the database password. (Telegram was the first plan, but it is blocked in Pakistan.) To send them to your own Slack:
+**Alerts on your phone.** Alertmanager posts these alerts, and any failed job (a backup, the restore test or a restore), to a Slack channel: red when they fire, green when they are resolved. The webhook URL is a SealedSecret like the database password. (Telegram was the first plan, but it is blocked in Pakistan.) To send them to your own Slack:
 
 ```bash
 # 1. Create a free Slack workspace with an #alerts channel. At https://api.slack.com/apps:
@@ -177,7 +178,7 @@ kubectl -n monitoring exec alertmanager-monitoring-kube-prometheus-alertmanager-
 
 **Secrets.** The database password is in Git only as a SealedSecret: encrypted with the cluster's public key and opened only by the Sealed Secrets controller inside the cluster. Back up the controller's private key somewhere safe outside Git (`kubectl -n kube-system get secret -l sealedsecrets.bitnami.com/sealed-secrets-key -o yaml`): without it, the sealed password cannot be opened after a cluster rebuild.
 
-**Backups.** A CronJob runs `pg_dump` every day at 08:00 UTC and keeps the newest 7 dumps on their own volume, which neither Helm nor Argo CD will ever delete. A backup only counts once it has been restored, so the chart also ships a restore test: it restores the newest dump into a scratch database and compares row counts. Each run first waits up to 3 minutes for the database, so a backup that starts while the cluster is still waking up does not fail. On a laptop that sleeps, a run can also start late; the [postmortem of the first missed backup](docs/postmortems/2026-11-25-missed-backup.md) explains why and how the alert caught it.
+**Backups.** A CronJob runs `pg_dump` every day at 08:00 UTC and keeps the newest 7 dumps on their own volume, which neither Helm nor Argo CD will ever delete. A backup only counts once it has been restored, so the chart also ships a restore test: it restores the newest dump into a scratch database and compares row counts. For real data loss, a third job restores a dump into the live database ([runbook](docs/runbook.md#restore-the-live-database)). Each run first waits up to 3 minutes for the database, so a backup that starts while the cluster is still waking up does not fail. On a laptop that sleeps, a run can also start late; the [postmortem of the first missed backup](docs/postmortems/2026-11-25-missed-backup.md) explains why and how the alert caught it.
 
 ```bash
 kubectl -n shopops create job --from=cronjob/db-backup backup-now           # back up now
@@ -197,7 +198,7 @@ k6 run loadtest/shopops.js               # the real test; watch: kubectl -n shop
 ```bash
 cd app/api
 npm install
-npm test                          # 11 tests
+npm test                          # 15 tests
 WEB_DIR=../web npm start          # http://localhost:3000  (in-memory store)
 ```
 

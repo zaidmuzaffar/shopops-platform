@@ -6,6 +6,13 @@ const label = { pump: 'Pump', wire: 'Wire', safety_cable: 'Safety cable', other:
 async function api(path, opts = {}) {
   const r = await fetch('/api' + path, { headers: { 'Content-Type': 'application/json' }, ...opts });
   if (r.status === 204) return null;
+  // While the API is down, Nginx answers with its own HTML error page (502, 503, 504), not
+  // JSON. Reading that as JSON showed users "Unexpected token '<' ..." (game day 2026-12-05).
+  if (!(r.headers.get('Content-Type') || '').includes('application/json')) {
+    throw new Error(r.ok
+      ? 'the server sent an unexpected answer'
+      : `the shop server is not answering right now (HTTP ${r.status}). Please try again in a minute.`);
+  }
   const body = await r.json();
   if (!r.ok) throw new Error(body.error || 'Request failed');
   return body;

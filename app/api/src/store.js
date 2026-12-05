@@ -29,9 +29,18 @@ class MemoryStore {
 }
 
 class PostgresStore {
-  constructor(url) {
-    const { Pool } = require('pg');            // loaded only when a database is configured
-    this.pool = new Pool({ connectionString: url, max: 10 });
+  // Pool is pg's own, loaded only when a database is configured. Tests pass a fake one.
+  constructor(url, { Pool = require('pg').Pool, log = require('./logger') } = {}) {
+    // Give up on a new connection after 5 s instead of waiting for ever (pg's default),
+    // so health checks and retries fail fast while the database is unreachable.
+    this.pool = new Pool({ connectionString: url, max: 10, connectionTimeoutMillis: 5000 });
+    // A connection waiting in the pool can break at any moment, for example when the database
+    // restarts. pg reports that as an 'error' event on the pool, and an 'error' event with no
+    // listener crashes the whole process: on the game day of 2026-12-05 the API crashed the
+    // moment the database stopped. The pool has already thrown the broken connection away, so
+    // log it and carry on: the next query opens a new one, and /readyz says 503 until the
+    // database answers again.
+    this.pool.on('error', (err) => log.warn('database connection lost', { error: err.message }));
   }
   async init() {
     // Simple migration: create the table if it does not exist yet.
@@ -71,4 +80,4 @@ function createStore(databaseUrl) {
   return databaseUrl ? new PostgresStore(databaseUrl) : new MemoryStore();
 }
 
-module.exports = { createStore, MemoryStore };
+module.exports = { createStore, MemoryStore, PostgresStore };

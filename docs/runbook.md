@@ -2,20 +2,23 @@
 
 This page says what to do when an alert fires, and how to do routine jobs by hand. Every alert that reaches Slack links to its section here.
 
-The cluster runs on a laptop. So first ask whether the laptop has just woken up or restarted: most surprises so far came from that (see the [missed-backup postmortem](postmortems/2026-11-25-missed-backup.md)). All commands use the `shopops` namespace and run from the repository root.
+The cluster runs on a laptop. So first ask whether the laptop has just woken up or restarted: many surprises so far came from that (see the [missed-backup postmortem](postmortems/2026-11-25-missed-backup.md)). All commands use the `shopops` namespace and run from the repository root.
+
+Copy whole blocks. They contain no `#` comments and no `<placeholders>`, so they run as they are in zsh (the macOS default) and in bash. Where a block needs a name from you, its first line sets it, for example `JOB=...`: change that line. The game day of 2026-12-05 showed why: zsh runs a pasted comment as part of the command.
 
 - [First five minutes](#first-five-minutes)
-- Alerts: [ShopOpsApiUnavailable](#shopopsapiunavailable) · [ShopOpsApiHighErrorRate](#shopopsapihigherrorrate) · [ShopOpsApiSlow](#shopopsapislow) · [ShopOpsBackupLate](#shopopsbackuplate) · [ShopOpsBackupMissing](#shopopsbackupmissing) · [KubeJobFailed](#kubejobfailed) · [Alerts that stay out of Slack](#alerts-that-stay-out-of-slack)
-- Routine work: [Run a backup now](#run-a-backup-now) · [Test a restore](#test-a-restore) · [After the laptop wakes up or restarts](#after-the-laptop-wakes-up-or-restarts) · [Silence alerts during planned work](#silence-alerts-during-planned-work) · [Send a test alert](#send-a-test-alert)
+- Alerts: [ShopOpsApiUnavailable](#shopopsapiunavailable) · [ShopOpsDatabaseDown](#shopopsdatabasedown) · [ShopOpsApiHighErrorRate](#shopopsapihigherrorrate) · [ShopOpsApiSlow](#shopopsapislow) · [ShopOpsBackupLate](#shopopsbackuplate) · [ShopOpsBackupMissing](#shopopsbackupmissing) · [KubeJobFailed](#kubejobfailed) · [Alerts that stay out of Slack](#alerts-that-stay-out-of-slack)
+- Routine work: [Run a backup now](#run-a-backup-now) · [Test a restore](#test-a-restore) · [Restore the live database](#restore-the-live-database) · [After the laptop wakes up or restarts](#after-the-laptop-wakes-up-or-restarts) · [Silence alerts during planned work](#silence-alerts-during-planned-work) · [Send a test alert](#send-a-test-alert)
 
 ## First five minutes
 
 1. Read the alert in Slack: which alert it is, how long it has been firing, and whether others fired with it.
 2. Check whether anything in the cluster is unhealthy, and whether Argo CD is in sync:
    ```bash
-   kubectl get pods -A | grep -v -e Running -e Completed   # only the pods that are not fine
-   kubectl -n argocd get application shopops                # Synced and Healthy?
+   kubectl get pods -A | grep -v -e Running -e Completed
+   kubectl -n argocd get application shopops
    ```
+   The first command lists only the pods that are not fine. The second should say `Synced` and `Healthy`, but that only means the cluster matches Git. On the game day it said `Synced Healthy` while the whole API was scaled to 0, because the number of API pods belongs to the autoscaler and is not in Git. The alerts tell you whether users are fine; Argo CD does not.
 3. If the laptop has just woken up or restarted, read [After the laptop wakes up or restarts](#after-the-laptop-wakes-up-or-restarts) before anything else.
 4. Look at the data. Each tool is one port-forward away:
 
@@ -34,20 +37,56 @@ amtool() { kubectl -n monitoring exec alertmanager-monitoring-kube-prometheus-al
 
 ## ShopOpsApiUnavailable
 
-**Severity:** critical. **Meaning:** for 2 minutes Prometheus could not scrape a single API pod, so users get errors or nothing at all.
+**Severity:** critical. **Meaning:** for 2 minutes no API pod has been ready to take traffic, or Prometheus could not reach any of them, so users get errors. The Slack message arrives about 3 to 4 minutes after the API stops answering.
 
 ```bash
-kubectl -n shopops get pods -l app=api
-kubectl -n shopops describe deployment api | tail -20   # events: image pulls, probes, scheduling
+kubectl -n shopops get deployment,pods -l app=api
+kubectl -n shopops describe deployment api | tail -20
 kubectl -n shopops logs deployment/api --tail=50
 ```
 
+The second command ends with the latest events: scaling, image pulls, probes, scheduling.
+
 | What you see | Likely cause | What to do |
 |---|---|---|
-| `CrashLoopBackOff` or `Error` | a bad release, or a setting the API cannot start with | Revert the commit that caused it (`git revert`, push) and let Argo CD sync |
+| Deployment `0/0` and no API pods | someone scaled the API to 0. The autoscaler never scales up from 0, and Argo CD still shows `Synced Healthy` | `kubectl -n shopops scale deployment api --replicas=2` |
+| Pods `Running` but `0/1` | the API runs but cannot reach the database | [ShopOpsDatabaseDown](#shopopsdatabasedown) has usually fired too: go there |
+| `CrashLoopBackOff` or `Error` | read why the last run ended: `kubectl -n shopops logs deployment/api --previous --tail=30`. Database errors: see [ShopOpsDatabaseDown](#shopopsdatabasedown). Anything else: a bad release, or a setting the API cannot start with | For a bad release only: revert the commit (`git revert`, push) and let Argo CD sync |
 | `Pending`, `Unknown` or `ContainerCreating` | the node is still coming back after sleep or a restart | Wait 2–5 minutes ([laptop section](#after-the-laptop-wakes-up-or-restarts)) |
-| `ImagePullBackOff` | the image tag does not exist in GHCR | Compare the tag in `values.yaml` with the images CI has pushed |
-| `Running` but not `Ready` | readiness fails, usually because the database is down | See [ShopOpsApiHighErrorRate](#shopopsapihigherrorrate) |
+| `ErrImagePull`, `ImagePullBackOff` or `ErrImageNeverPull` | the image tag in `values.yaml` was never loaded into the cluster: it runs images built on the laptop, not images from GHCR | Build and load that tag (`docker build`, then `k3d image import`, as in the README) |
+
+If no row matches, do not start another section's procedure. Read the namespace's latest events instead:
+
+```bash
+kubectl -n shopops get events --sort-by=.lastTimestamp | tail -20
+```
+
+## ShopOpsDatabaseDown
+
+**Severity:** critical. **Meaning:** for 2 minutes the database pod `db-0` has not been ready. The API keeps running but reports itself not ready, so Kubernetes sends it no traffic and [ShopOpsApiUnavailable](#shopopsapiunavailable) fires as well. The data itself is safe on the `data-db-0` volume.
+
+```bash
+kubectl -n shopops get statefulset,pods -l app=db
+kubectl -n shopops describe statefulset db | tail -15
+kubectl -n argocd get application shopops -o jsonpath='{.spec.syncPolicy}{"\n"}'
+```
+
+The last command prints `{"automated":{"prune":true,"selfHeal":true}}` while Argo CD repairs manual changes by itself, and `{}` when its auto-sync is off.
+
+| What you see | Likely cause | What to do |
+|---|---|---|
+| StatefulSet `0/0` and no `db-0` | the database was scaled to 0. Argo CD puts it back within seconds, unless its auto-sync is off (`{}` above) | Turn auto-sync back on: `kubectl apply -f argocd/shopops-app.yaml`. Argo CD then starts `db-0` (it took 2 seconds on the game day). Without Argo CD: `kubectl -n shopops scale statefulset db --replicas=1` |
+| `db-0` in `CrashLoopBackOff` | PostgreSQL cannot start | `kubectl -n shopops logs db-0 --previous --tail=50` says why |
+| `db-0` `Pending` | its volume cannot be attached, or the node is not ready | `kubectl -n shopops describe pod db-0` and read the events at the end |
+| `db-0` `Running` but `0/1` | PostgreSQL is starting, or recovering after a hard stop | Wait a minute; `kubectl -n shopops logs db-0 --tail=50` shows its progress |
+
+When `db-0` is ready again, the API reconnects by itself within a few seconds; nothing needs a restart. Check that both API pods show `1/1`:
+
+```bash
+kubectl -n shopops get pods -l app=api
+```
+
+Before version 0.6.0 the API crashed when the database went away, and after the database was back one pod still needed 90 seconds to return (game day of 2026-12-05).
 
 ## ShopOpsApiHighErrorRate
 
@@ -56,10 +95,12 @@ kubectl -n shopops logs deployment/api --tail=50
 ```bash
 kubectl -n shopops logs deployment/api --tail=100 | grep -i error
 kubectl -n shopops get pods -l app=db
-kubectl -n shopops exec db-0 -- pg_isready                # "accepting connections"?
+kubectl -n shopops exec db-0 -- pg_isready
 ```
 
-- **The database is down or restarting:** every query fails. `kubectl -n shopops logs db-0 --tail=50` and the pod's events show why.
+`pg_isready` should answer `accepting connections`.
+
+- **The database is down or restarting:** every query fails. See [ShopOpsDatabaseDown](#shopopsdatabasedown).
 - **The API cannot log in** (`password authentication failed` in the API logs): the password in the SealedSecret and the one in the database no longer match.
 - **A bad release:** revert it.
 
@@ -70,9 +111,11 @@ The "Responses by status code" panel in Grafana shows which routes fail and sinc
 **Severity:** warning. **Meaning:** for 10 minutes the slowest 5% of requests took longer than 500 ms. For comparison, the load test ran at about 50 requests per second with a p95 of 8 ms.
 
 ```bash
-kubectl -n shopops get hpa api      # replicas, and CPU against the 60% target
-kubectl top pods -n shopops         # CPU and memory per pod
+kubectl -n shopops get hpa api
+kubectl top pods -n shopops
 ```
+
+The first shows the number of API pods and their CPU against the 60% target; the second shows CPU and memory per pod.
 
 - **The pods are short of CPU:** the autoscaler should add pods. If it is already at its maximum (5), raise `api.autoscaling.maxReplicas` or the CPU request in `values.yaml`.
 - **The database is slow:** look at `db-0`'s CPU and logs.
@@ -90,7 +133,7 @@ kubectl -n shopops annotate cronjob db-backup poked-at="$(date -u +%FT%TZ)" --ov
 sleep 20; kubectl -n shopops get jobs
 ```
 
-A job named after today's slot appears (for example `db-backup-29936640`) and completes within seconds. The alert clears a few minutes later.
+A job named after the latest missed slot appears (for example `db-backup-29936640`) and completes within seconds. Only that one slot runs: if the laptop slept through several, the earlier ones are skipped. The alert clears a few minutes later.
 
 If no job appears, check that the CronJob is not suspended (the `SUSPEND` column of `kubectl -n shopops get cronjob db-backup`), then [run a backup now](#run-a-backup-now).
 
@@ -106,9 +149,10 @@ kubectl -n shopops get jobs
 ```
 
 - **No job for the missed slot:** it never started. The fix is the same as for [ShopOpsBackupLate](#shopopsbackuplate).
-- **A job with status `Failed`:** read why:
+- **A job with status `Failed`:** read why. Put its name from the list above into the first line:
   ```bash
-  kubectl -n shopops logs -l job-name=<job name> --prefix
+  JOB=db-backup-29936640
+  kubectl -n shopops logs -l job-name="$JOB" --prefix
   ```
   - `could not translate host name "db"` or `connection refused`: cluster DNS or the database was not up yet. The job now waits 3 minutes for the database, so this should be rare. Start a new run once `db-0` is ready.
   - `password authentication failed`: the SealedSecret and the database disagree.
@@ -117,17 +161,20 @@ Either way, finish by [running a backup now](#run-a-backup-now) and checking tha
 
 ## KubeJobFailed
 
-**Severity:** warning. This rule comes with kube-prometheus-stack; only failures in this namespace go to Slack. **Meaning:** a Job here failed, so the backup or the restore test.
+**Severity:** warning. This rule comes with kube-prometheus-stack; only failures in this namespace go to Slack. **Meaning:** a Job here failed: the backup, the restore test or a restore.
+
+Find the failed job in the list, put its name into the `JOB=` line, and read its log:
 
 ```bash
 kubectl -n shopops get jobs
-kubectl -n shopops logs -l job-name=<job name> --prefix
+JOB=db-backup-29936640
+kubectl -n shopops logs -l job-name="$JOB" --prefix
 ```
 
 Fix the cause (for backups, see [ShopOpsBackupMissing](#shopopsbackupmissing)). Then delete the failed Job: the alert clears once no failed Job is left.
 
 ```bash
-kubectl -n shopops delete job <job name>
+kubectl -n shopops delete job "$JOB"
 ```
 
 ## Alerts that stay out of Slack
@@ -137,7 +184,11 @@ Alertmanager only sends this namespace's ShopOps alerts and `KubeJobFailed` to S
 - `Watchdog`: always firing, on purpose. It proves that the alert pipeline works.
 - `NodeClockNotSynchronising`: the node's clock after the laptop has slept (the node lives in Docker Desktop's virtual machine). Harmless here.
 
-`KubeControllerManagerDown`, `KubeSchedulerDown` and `KubeProxyDown` are switched off in `k8s/monitoring/values.yaml`. k3s runs those components inside its own server, so Prometheus can never scrape them, and the alerts would fire forever.
+`KubeControllerManagerDown`, `KubeSchedulerDown` and `KubeProxyDown` are switched off in `k8s/monitoring/values.yaml`. k3s runs those components inside its own server, so Prometheus can never scrape them, and the alerts would fire forever. The monitoring stack is a Helm release outside Argo CD, so a change to that file only takes effect after an upgrade (on the game day the three alerts were still firing after the merge, until this ran):
+
+```bash
+helm upgrade monitoring prometheus-community/kube-prometheus-stack -n monitoring --version 93.3.1 --reuse-values -f k8s/monitoring/values.yaml
+```
 
 To list everything that is firing:
 
@@ -151,10 +202,12 @@ amtool alert query
 JOB=backup-$(date +%Y%m%d-%H%M)
 kubectl -n shopops create job --from=cronjob/db-backup "$JOB"
 kubectl -n shopops wait --for=condition=complete "job/$JOB" --timeout=300s
-kubectl -n shopops logs "job/$JOB"      # "Backup written: /backups/shopops-....dump"
+kubectl -n shopops logs "job/$JOB"
 ```
 
-A backup started by hand counts for `ShopOpsBackupMissing` too.
+The log says `Backup written: /backups/shopops-....dump` and lists the dumps on the volume. A backup started by hand counts for `ShopOpsBackupMissing` too.
+
+Not after data loss: only the newest 7 dumps are kept, so every new dump of the damaged data pushes the oldest good one off the volume. [Restore](#restore-the-live-database) first.
 
 ## Test a restore
 
@@ -163,20 +216,62 @@ The suspended `db-restore-test` CronJob restores the newest dump into a scratch 
 ```bash
 JOB=restore-test-$(date +%Y%m%d-%H%M)
 kubectl -n shopops create job --from=cronjob/db-restore-test "$JOB"
-sleep 5; kubectl -n shopops logs -f "job/$JOB"   # should end with RESTORE TEST PASSED
+sleep 5; kubectl -n shopops logs -f "job/$JOB"
 ```
 
-If the data changed after the newest backup, the counts differ and the test fails, which is expected. Take a fresh backup first, then test.
+It should end with `RESTORE TEST PASSED`. If the data changed after the newest backup, the counts differ and the test fails, which is expected. Take a fresh backup first, then test.
+
+## Restore the live database
+
+For data loss, for example products deleted by mistake. It replaces the live data with a dump, so everything written after that dump is lost. A database that is merely down needs no restore: see [ShopOpsDatabaseDown](#shopopsdatabasedown).
+
+**1. Stop the API**, so nothing writes during the restore, and silence its alert for the planned downtime:
+
+```bash
+SILENCE=$(amtool silence add alertname=ShopOpsApiUnavailable --duration=30m --comment="database restore")
+kubectl -n shopops scale deployment api --replicas=0
+kubectl -n shopops wait --for=delete pod -l app=api --timeout=60s
+```
+
+**2. Choose the dump.** The restore takes the newest one. If the newest was taken after the data was lost, choose an older one: the backup jobs' logs list the dumps on the volume, and the file name goes into the last line here.
+
+```bash
+kubectl -n shopops logs -l app=db-backup --tail=9 --prefix
+kubectl -n shopops create configmap db-restore-file --from-literal=BACKUP_FILE=shopops-20261205-063203.dump
+```
+
+**3. Restore:**
+
+```bash
+JOB=restore-$(date +%Y%m%d-%H%M)
+kubectl -n shopops create job --from=cronjob/db-restore "$JOB"
+sleep 5; kubectl -n shopops logs -f "job/$JOB"
+```
+
+The log names the dump, shows the number of products before and after, and ends with `RESTORE DONE`. The restore runs as one transaction: if it fails, the database stays exactly as it was. It also refuses to start while anything is still connected to the database.
+
+**4. Start the API again** and end the silence:
+
+```bash
+kubectl -n shopops scale deployment api --replicas=2
+kubectl -n shopops rollout status deployment api
+amtool silence expire "$SILENCE"
+kubectl -n shopops delete configmap db-restore-file --ignore-not-found
+```
+
+Open the shop and check the products. The last line matters: a ConfigMap left behind would make the next restore take that old dump again.
 
 ## After the laptop wakes up or restarts
 
 The cluster runs inside Docker Desktop's virtual machine. That machine is frozen while the Mac sleeps, so the cluster pauses with it. After a restart, Docker Desktop only starts by itself if "Start Docker Desktop when you sign in" is on.
 
 ```bash
-k3d cluster list                                         # shopops 1/1? If 0/1: k3d cluster start shopops
+k3d cluster list
 kubectl get nodes
-kubectl get pods -A | grep -v -e Running -e Completed    # wait until only the header line is left
+kubectl get pods -A | grep -v -e Running -e Completed
 ```
+
+`k3d cluster list` should show `shopops` with `1/1` servers; if it shows `0/1`, run `k3d cluster start shopops`. Repeat the last command until only its header line is left.
 
 - **`connection refused` from kubectl:** the cluster is not running. Start Docker Desktop.
 - **In the first few minutes:** pods show `Unknown`, `ContainerCreating` or `Pending`, and cert-manager and svclb-traefik restart. They settle by themselves within 2–5 minutes.
@@ -188,10 +283,12 @@ kubectl get pods -A | grep -v -e Running -e Completed    # wait until only the h
 A silence stops notifications for matching alerts without changing any rule. This is useful during a game day or maintenance.
 
 ```bash
-amtool silence add alertname=ShopOpsApiUnavailable --duration=30m --comment="planned work"
+SILENCE=$(amtool silence add alertname=ShopOpsApiUnavailable --duration=30m --comment="planned work")
 amtool silence query
-amtool silence expire <silence id>      # end it early
+amtool silence expire "$SILENCE"
 ```
+
+The first line keeps the new silence's ID in `SILENCE`. Without the last line the silence ends by itself after 30 minutes.
 
 ## Send a test alert
 

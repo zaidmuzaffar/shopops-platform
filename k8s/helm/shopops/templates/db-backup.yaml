@@ -4,7 +4,9 @@
 #   db-restore-test  never runs on its own (suspended). It restores the newest dump into a
 #                    scratch database and compares row counts: a backup only counts once it
 #                    has been restored.
-# Run either one now:
+#   db-restore       never runs on its own (suspended). It replaces the LIVE data with a dump,
+#                    for real data loss. Steps: docs/runbook.md#restore-the-live-database
+# Run the first two now:
 #   kubectl -n shopops create job --from=cronjob/db-backup backup-now
 #   kubectl -n shopops create job --from=cronjob/db-restore-test restore-test
 apiVersion: v1
@@ -124,4 +126,69 @@ spec:
                     echo "RESTORE TEST FAILED: row counts differ (or the data changed after the backup)"
                     exit 1
                   fi
+---
+# Restores a dump into the live database (added after the game day of 2026-12-05, which
+# found no tested way to do this). The newest dump by default; to choose an older one, put
+# its file name in the db-restore-file ConfigMap first (the runbook shows how).
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: db-restore
+  labels:
+    app: db-restore
+    {{- include "shopops.labels" . | nindent 4 }}
+spec:
+  schedule: "0 0 1 1 *"    # never used: the CronJob is suspended and only started by hand
+  suspend: true
+  jobTemplate:
+    spec:
+      backoffLimit: 0      # never retry a restore on its own
+      activeDeadlineSeconds: 600
+      template:
+        metadata:
+          labels:
+            app: db-restore
+            {{- include "shopops.podLabels" . | nindent 12 }}
+        spec:
+          {{- include "shopops.pgClientPod" . | nindent 10 }}
+          containers:
+            - name: pg-restore
+              {{- include "shopops.pgClientContainer" . | nindent 14 }}
+              envFrom:
+                - configMapRef:
+                    name: db-restore-file
+                    optional: true
+              args:
+                - |
+                  set -eu
+                  echo "Dumps on the volume:"
+                  ls -lh /backups
+                  if [ -n "${BACKUP_FILE:-}" ]; then
+                    case "$BACKUP_FILE" in
+                      */*) echo "BACKUP_FILE must be a file name only, like {{ .Values.db.name }}-20261205-063203.dump"; exit 1 ;;
+                    esac
+                    file="/backups/$BACKUP_FILE"
+                    echo "Using the dump chosen in the db-restore-file ConfigMap"
+                  else
+                    file=$(ls -1t /backups/*.dump 2>/dev/null | head -n 1)
+                  fi
+                  [ -n "$file" ] && [ -f "$file" ] || { echo "Dump not found: ${file:-no dumps in /backups}"; exit 1; }
+                  # Nothing may write while the data is replaced: stop the API first. Look three
+                  # times, 2 s apart: the database's own health probes connect for a moment too,
+                  # while the API's connections stay open.
+                  for i in 1 2 3; do
+                    others=$(psql -tAc "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND pid <> pg_backend_pid()")
+                    [ "$others" = "0" ] && break
+                    sleep 2
+                  done
+                  if [ "$others" != "0" ]; then
+                    echo "$others other connection(s) to the database: stop the API first (kubectl -n {{ .Release.Namespace }} scale deployment api --replicas=0)"
+                    exit 1
+                  fi
+                  echo "Products before: $(psql -tAc 'SELECT count(*) FROM products' 2>/dev/null || echo 'no products table')"
+                  echo "Restoring $file into the live database $PGDATABASE"
+                  # One transaction: if anything fails, the database stays exactly as it was.
+                  pg_restore --clean --if-exists --no-owner --single-transaction --exit-on-error --dbname="$PGDATABASE" "$file"
+                  echo "Products after: $(psql -tAc 'SELECT count(*) FROM products')"
+                  echo "RESTORE DONE"
 {{- end }}
