@@ -4,7 +4,7 @@ This page says what to do when an alert fires, and how to do routine jobs by han
 
 The cluster runs on a laptop. So first ask whether the laptop has just woken up or restarted: many surprises so far came from that (see the [missed-backup postmortem](postmortems/2026-11-25-missed-backup.md)). All commands use the `shopops` namespace and run from the repository root.
 
-Copy whole blocks. They contain no `#` comments and no `<placeholders>`, so they run as they are in zsh (the macOS default) and in bash. Where a block needs a name from you, its first line sets it, for example `JOB=...`: change that line. The game day of 2026-12-05 showed why: zsh runs a pasted comment as part of the command.
+Copy whole blocks. They contain no `#` comments and no `<placeholders>`, so they run as they are in zsh (the macOS default) and in bash. Where a block needs a name from you, its first line sets it, for example `JOB=...`: change that line. The [game day of 2026-12-05](game-days/2026-12-05.md) showed why: zsh runs a pasted comment as part of the command.
 
 - [First five minutes](#first-five-minutes)
 - Alerts: [ShopOpsApiUnavailable](#shopopsapiunavailable) · [ShopOpsDatabaseDown](#shopopsdatabasedown) · [ShopOpsApiHighErrorRate](#shopopsapihigherrorrate) · [ShopOpsApiSlow](#shopopsapislow) · [ShopOpsBackupLate](#shopopsbackuplate) · [ShopOpsBackupMissing](#shopopsbackupmissing) · [KubeJobFailed](#kubejobfailed) · [Alerts that stay out of Slack](#alerts-that-stay-out-of-slack)
@@ -37,7 +37,7 @@ amtool() { kubectl -n monitoring exec alertmanager-monitoring-kube-prometheus-al
 
 ## ShopOpsApiUnavailable
 
-**Severity:** critical. **Meaning:** for 2 minutes no API pod has been ready to take traffic, or Prometheus could not reach any of them, so users get errors. The Slack message arrives about 3 to 4 minutes after the API stops answering.
+**Severity:** critical. **Meaning:** for 2 minutes no API pod has been ready to take traffic, or Prometheus could not reach any of them, so users get errors. The Slack message arrives about 3 minutes after the API stops answering.
 
 ```bash
 kubectl -n shopops get deployment,pods -l app=api
@@ -86,7 +86,7 @@ When `db-0` is ready again, the API reconnects by itself within a few seconds; n
 kubectl -n shopops get pods -l app=api
 ```
 
-Before version 0.6.0 the API crashed when the database went away, and after the database was back one pod still needed 90 seconds to return (game day of 2026-12-05).
+Before version 0.6.0 the API crashed when the database went away, and after the database was back one pod still needed 90 seconds to return ([game day of 2026-12-05](game-days/2026-12-05.md#experiment-3-the-database-is-down)).
 
 ## ShopOpsApiHighErrorRate
 
@@ -233,12 +233,19 @@ kubectl -n shopops scale deployment api --replicas=0
 kubectl -n shopops wait --for=delete pod -l app=api --timeout=60s
 ```
 
-**2. Choose the dump.** The restore takes the newest one. If the newest was taken after the data was lost, choose an older one: the backup jobs' logs list the dumps on the volume, and the file name goes into the last line here.
+**2. Choose the dump.** The restore takes the newest dump. If the newest one is from before the data was lost, skip this step. Otherwise list the dumps on the volume; the backup jobs' logs show them, newest last:
 
 ```bash
 kubectl -n shopops logs -l app=db-backup --tail=9 --prefix
-kubectl -n shopops create configmap db-restore-file --from-literal=BACKUP_FILE=shopops-20261205-063203.dump
 ```
+
+Then put the name of the dump you want in place of `CHANGE-ME.dump`, and run:
+
+```bash
+kubectl -n shopops create configmap db-restore-file --from-literal=BACKUP_FILE=CHANGE-ME.dump
+```
+
+`CHANGE-ME.dump` does not exist on purpose: run unchanged, the restore stops with `Dump not found` and changes nothing. On the game day an earlier version of this page had a real file name here; it was run unchanged and quietly restored an older dump than intended.
 
 **3. Restore:**
 
@@ -248,7 +255,14 @@ kubectl -n shopops create job --from=cronjob/db-restore "$JOB"
 sleep 5; kubectl -n shopops logs -f "job/$JOB"
 ```
 
-The log names the dump, shows the number of products before and after, and ends with `RESTORE DONE`. The restore runs as one transaction: if it fails, the database stays exactly as it was. It also refuses to start while anything is still connected to the database.
+The log names the dump, shows the number of products before and after, and ends with `RESTORE DONE`. Check that the dump it names is the one you meant. The restore runs as one transaction: if it fails, the database stays exactly as it was. It also refuses to start while anything is still connected to the database.
+
+If it stops with `Dump not found`, remove the ConfigMap and the failed job, then repeat steps 2 and 3:
+
+```bash
+kubectl -n shopops delete configmap db-restore-file
+kubectl -n shopops delete job "$JOB"
+```
 
 **4. Start the API again** and end the silence:
 
@@ -260,6 +274,8 @@ kubectl -n shopops delete configmap db-restore-file --ignore-not-found
 ```
 
 Open the shop and check the products. The last line matters: a ConfigMap left behind would make the next restore take that old dump again.
+
+On the game day this procedure took 2½ minutes, from step 1 until the shop was back with its data ([experiment 4](game-days/2026-12-05.md#experiment-4-restore-after-data-loss)).
 
 ## After the laptop wakes up or restarts
 
@@ -277,6 +293,7 @@ kubectl get pods -A | grep -v -e Running -e Completed
 - **In the first few minutes:** pods show `Unknown`, `ContainerCreating` or `Pending`, and cert-manager and svclb-traefik restart. They settle by themselves within 2–5 minutes.
 - **The backup:** a run missed during a restart starts as soon as the cluster is back. After plain sleep it may keep waiting instead (see [ShopOpsBackupLate](#shopopsbackuplate)).
 - **Port-forwards** (Grafana and the rest) do not survive; start them again.
+- **Alerts:** a ShopOps alert in the first minutes after waking usually means pods are still starting, so wait 2–5 minutes. Sleep itself no longer pages: the rules are false when their data is hours old. Before chart 0.8.1 the API alert fired after sleep ([the 05:07 alert](game-days/2026-12-05.md#the-0507-alert)).
 
 ## Silence alerts during planned work
 
