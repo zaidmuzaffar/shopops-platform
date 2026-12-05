@@ -141,8 +141,8 @@ The first guess was that the database was still starting, but the logs showed it
 |---|---|---|
 | 1 | Before dumping, the backup waits up to 3 minutes for the database, which also covers DNS. A run is stopped after 15 minutes, so a stuck dump cannot block later runs (`concurrencyPolicy: Forbid`). | ✅ Chart 0.5.1 |
 | 2 | Send alerts to a phone: Alertmanager posts to a Slack channel, and the webhook URL is stored as a SealedSecret. Telegram was the first plan, but it is blocked in Pakistan, where the cluster runs. | ✅ Chart 0.6.0 |
-| 3 | Add a runbook entry for `ShopOpsBackupMissing`: how to tell "late" from "failed", and how to start the missed run. | ⏳ Phase 8 |
-| 4 | Earlier signal: alert when the backup is more than an hour past its scheduled time (`kube_cronjob_next_schedule_time`). | ⏳ Phase 8 |
+| 3 | Add a runbook entry for `ShopOpsBackupMissing`: how to tell "late" from "failed", and how to start the missed run. | ✅ [Runbook](../runbook.md#shopopsbackupmissing) |
+| 4 | Earlier signal: alert when the backup is more than an hour past its scheduled time (`kube_cronjob_next_schedule_time`). | ✅ `ShopOpsBackupLate`, chart 0.7.0 |
 | 5 | Turn on "Start Docker Desktop when you sign in", so a laptop restart does not leave the cluster down. | ⏳ Laptop setting |
 
 ## Lessons

@@ -8,6 +8,15 @@ prometheus:
   prometheusSpec:
     retention: 2d          # a laptop cluster: two days of metrics is plenty
 
+# k3s runs the controller manager, scheduler and kube-proxy inside its own server process,
+# so Prometheus can never scrape them and their "...Down" alerts would fire forever.
+kubeControllerManager:
+  enabled: false
+kubeScheduler:
+  enabled: false
+kubeProxy:
+  enabled: false
+
 alertmanager:
   enabled: true
   alertmanagerSpec:

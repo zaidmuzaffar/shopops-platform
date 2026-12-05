@@ -31,8 +31,8 @@ db:
 
 backup:
   enabled: true
-  schedule: "0 8 * * *"   # every day at 08:00 UTC (13:00 in Pakistan); a run missed while the
-                          # laptop was off starts as soon as the cluster is back
+  schedule: "0 8 * * *"   # every day at 08:00 UTC (13:00 in Pakistan). On a laptop a run can start
+                          # late after sleep: see docs/runbook.md#shopopsbackuplate
   keep: 7                 # how many dumps to keep on the volume
   storage: 1Gi            # a volume in the same cluster is not an off-site copy: in the cloud
                           # week the dumps also go to S3
@@ -73,6 +73,7 @@ podDisruptionBudget:
 monitoring:
   enabled: true                   # ServiceMonitor, alert rules and Grafana dashboard (needs kube-prometheus-stack)
   prometheusRelease: monitoring   # kube-prometheus-stack only picks up objects labelled release=<its Helm release name>
+  runbookURL: https://github.com/zaidmuzaffar/shopops-platform/blob/main/docs/runbook.md   # every alert links to its section
 
 # Alert notifications to Slack, sent by Alertmanager (phase 8). Empty = send nothing.
 # How to get the value: "Alerts on your phone" in the README.

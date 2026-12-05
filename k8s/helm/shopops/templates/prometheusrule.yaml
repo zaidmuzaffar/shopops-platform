@@ -1,7 +1,8 @@
 {{- if .Values.monitoring.enabled }}
 # Alert rules, evaluated by Prometheus. They watch what users feel (errors, slowness,
-# no API at all), not CPU or memory, plus missing backups: those are otherwise only
-# noticed on the day a restore is needed.
+# no API at all), not CPU or memory, plus late or missing backups: those are otherwise
+# only noticed on the day a restore is needed. Each alert links to its runbook section,
+# and Slack messages link there too.
 # Every alert carries namespace=<this namespace>: some expressions (sum, histogram_quantile)
 # drop it, and Alertmanager only routes an alert to this namespace's receivers if it has it.
 apiVersion: monitoring.coreos.com/v1
@@ -24,6 +25,7 @@ spec:
           annotations:
             summary: No ShopOps API pod is reachable
             description: Prometheus has not been able to scrape any ShopOps API pod for 2 minutes.
+            runbook_url: "{{ .Values.monitoring.runbookURL }}#shopopsapiunavailable"
         - alert: ShopOpsApiHighErrorRate
           expr: |
             sum(rate(http_requests_total{job="api", namespace="{{ .Release.Namespace }}", status=~"5.."}[5m]))
@@ -35,6 +37,7 @@ spec:
           annotations:
             summary: More than 5% of ShopOps API requests are failing
             description: For 5 minutes, more than 5% of requests to the ShopOps API returned a 5xx error.
+            runbook_url: "{{ .Values.monitoring.runbookURL }}#shopopsapihigherrorrate"
         - alert: ShopOpsApiSlow
           expr: |
             histogram_quantile(0.95,
@@ -47,9 +50,25 @@ spec:
           annotations:
             summary: ShopOps API p95 latency is above 500 ms
             description: For 10 minutes, the slowest 5% of ShopOps API requests took longer than 500 ms.
+            runbook_url: "{{ .Values.monitoring.runbookURL }}#shopopsapislow"
 {{- if .Values.backup.enabled }}
     - name: shopops-backup
       rules:
+        # Fires an hour after a missed slot, instead of 26 hours later. kube-state-metrics
+        # derives the next run from the last scheduled one, so a run that never started
+        # leaves this timestamp in the past (docs/postmortems/2026-11-25-missed-backup.md).
+        - alert: ShopOpsBackupLate
+          expr: |
+            time() - kube_cronjob_next_schedule_time{namespace="{{ .Release.Namespace }}", cronjob="db-backup"}
+              > 3600
+          for: 10m
+          labels:
+            namespace: {{ .Release.Namespace }}
+            severity: warning
+          annotations:
+            summary: The daily ShopOps backup has not started on time
+            description: The db-backup CronJob is more than an hour past its scheduled time and has not started a job. On a laptop this usually means the cluster slept through the slot.
+            runbook_url: "{{ .Values.monitoring.runbookURL }}#shopopsbackuplate"
         - alert: ShopOpsBackupMissing
           expr: |
             time() - kube_cronjob_status_last_successful_time{namespace="{{ .Release.Namespace }}", cronjob="db-backup"}
@@ -61,5 +80,6 @@ spec:
           annotations:
             summary: No successful ShopOps database backup in the last 26 hours
             description: The db-backup CronJob has not finished successfully for more than 26 hours. Check it with kubectl -n {{ .Release.Namespace }} get cronjob,jobs.
+            runbook_url: "{{ .Values.monitoring.runbookURL }}#shopopsbackupmissing"
 {{- end }}
 {{- end }}

@@ -28,7 +28,7 @@ The application itself is deliberately small. The interesting part is everything
                                   └─ db    PostgreSQL StatefulSet + persistent volume
                                            daily pg_dump backups (CronJob) + restore test
 
- Prometheus ── scrapes api /metrics every 30 s, evaluates 4 alert rules ──▶ Grafana dashboard
+ Prometheus ── scrapes api /metrics every 30 s, evaluates 5 alert rules ──▶ Grafana dashboard
      └─ firing alerts ──▶ Alertmanager ──▶ Slack (phone)
 
  Terraform ──▶ AWS: VPC (2 AZs, no NAT gateway) · tiered security groups ·
@@ -148,7 +148,10 @@ Without Argo CD, install the chart directly: `helm install shopops k8s/helm/shop
 | `ShopOpsApiUnavailable` | no API pod is reachable for 2 minutes | critical |
 | `ShopOpsApiHighErrorRate` | more than 5% of requests fail (5xx) for 5 minutes | warning |
 | `ShopOpsApiSlow` | p95 latency is above 500 ms for 10 minutes | warning |
+| `ShopOpsBackupLate` | the daily backup is more than an hour past its slot and has not started | warning |
 | `ShopOpsBackupMissing` | no successful database backup for 26 hours | warning |
+
+What to do when one fires, and how to run backups, restore tests and silences by hand, is in the [runbook](docs/runbook.md). Each alert, and each Slack message, links to its section.
 
 **Alerts on your phone.** Alertmanager posts these alerts, and any failed job (the backup or the restore test), to a Slack channel: red when they fire, green when they are resolved. The webhook URL is a SealedSecret like the database password. (Telegram was the first plan, but it is blocked in Pakistan.) To send them to your own Slack:
 
@@ -167,7 +170,7 @@ unset SLACK_URL
 # 2. Once Argo CD has synced, send a test alert straight to Alertmanager:
 kubectl -n monitoring exec alertmanager-monitoring-kube-prometheus-alertmanager-0 -c alertmanager -- \
   amtool alert add alertname=ShopOpsTest namespace=shopops severity=warning \
-  --annotation=summary="Test alert" --alertmanager.url=http://localhost:9093
+  --annotation='summary="Test alert"' --alertmanager.url=http://localhost:9093
 ```
 
 **HTTPS.** cert-manager issues the site certificate and renews it before it expires. On a local cluster it is signed by a small CA the chart creates; in the cloud a Let's Encrypt issuer takes its place, and the Ingress stays the same. Plain HTTP only redirects to HTTPS.
@@ -218,7 +221,7 @@ k8s/helm/shopops  Helm chart: app, alerts, dashboard, backups, sealed secret, TL
 k8s/monitoring    Settings for the monitoring stack: Prometheus, Grafana, Alertmanager (phases 6, 8)
 argocd/           Argo CD application (phase 5)
 loadtest/         k6 load test (phase 7)
-docs/             Phase notes and postmortems; the runbook comes in phase 8
+docs/             Phase notes, the runbook and postmortems
 ```
 
 ## Author
