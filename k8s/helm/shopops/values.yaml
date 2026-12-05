@@ -4,10 +4,10 @@
 images:
   api:
     repository: shopops-api
-    tag: "0.5.0"      # built locally and loaded with: k3d image import shopops-api:0.5.0 -c shopops
+    tag: "0.6.0"      # built locally and loaded with: k3d image import shopops-api:0.6.0 -c shopops
   web:
     repository: shopops-web
-    tag: local
+    tag: "0.6.0"      # built and loaded the same way; a new tag makes Argo CD roll the pods
   db:
     repository: postgres
     tag: 16-alpine
