@@ -16,15 +16,22 @@ spec:
   groups:
     - name: shopops-api
       rules:
+        # No API pod can take traffic: scaled to 0, crashing, or waiting for the database.
+        # Readiness comes from kube-state-metrics. "up" alone is not enough: Prometheus also
+        # scrapes pods that are running but not ready, so a database outage would leave up=1
+        # and no alert (game day 2026-12-05). The second line keeps the old check for when
+        # kube-state-metrics itself is down.
         - alert: ShopOpsApiUnavailable
-          expr: absent(up{job="api", namespace="{{ .Release.Namespace }}"} == 1)
+          expr: |
+            sum(kube_deployment_status_replicas_available{namespace="{{ .Release.Namespace }}", deployment="api"}) < 1
+              or on() absent(up{job="api", namespace="{{ .Release.Namespace }}"} == 1)
           for: 2m
           labels:
             namespace: {{ .Release.Namespace }}
             severity: critical
           annotations:
-            summary: No ShopOps API pod is reachable
-            description: Prometheus has not been able to scrape any ShopOps API pod for 2 minutes.
+            summary: No ShopOps API pod can serve requests
+            description: For 2 minutes no ShopOps API pod has been ready to take traffic, or Prometheus could not reach any of them. Users get errors.
             runbook_url: "{{ .Values.monitoring.runbookURL }}#shopopsapiunavailable"
         - alert: ShopOpsApiHighErrorRate
           expr: |
@@ -51,6 +58,21 @@ spec:
             summary: ShopOps API p95 latency is above 500 ms
             description: For 10 minutes, the slowest 5% of ShopOps API requests took longer than 500 ms.
             runbook_url: "{{ .Values.monitoring.runbookURL }}#shopopsapislow"
+    - name: shopops-database
+      rules:
+        # Names the cause. ShopOpsApiUnavailable fires too, because the API is not ready
+        # without its database.
+        - alert: ShopOpsDatabaseDown
+          expr: |
+            sum(kube_statefulset_status_replicas_ready{namespace="{{ .Release.Namespace }}", statefulset="db"}) < 1
+          for: 2m
+          labels:
+            namespace: {{ .Release.Namespace }}
+            severity: critical
+          annotations:
+            summary: The ShopOps database is down
+            description: For 2 minutes the database pod (db-0) has not been ready. The API cannot read or save anything until it is back.
+            runbook_url: "{{ .Values.monitoring.runbookURL }}#shopopsdatabasedown"
 {{- if .Values.backup.enabled }}
     - name: shopops-backup
       rules:
