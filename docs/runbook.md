@@ -291,9 +291,18 @@ kubectl get pods -A | grep -v -e Running -e Completed
 
 - **`connection refused` from kubectl:** the cluster is not running. Start Docker Desktop.
 - **In the first few minutes:** pods show `Unknown`, `ContainerCreating` or `Pending`, and cert-manager and svclb-traefik restart. They settle by themselves within 2–5 minutes.
-- **The backup:** a run missed during a restart starts as soon as the cluster is back. After plain sleep it may keep waiting instead (see [ShopOpsBackupLate](#shopopsbackuplate)).
+- **The backup:** a run missed during a restart starts as soon as the cluster is back. After plain sleep it can wait for days, and its alert usually reaches Slack only once the laptop has been awake for about 10 minutes (see **Alerts** below). So after a long sleep, look yourself:
+  ```bash
+  kubectl -n shopops get cronjob db-backup
+  ```
+  If `LAST SCHEDULE` is more than a day ago (for example `25h` or `2d1h`), a slot was missed: [poke the CronJob](#shopopsbackuplate).
+- **Argo CD:** `Synced Degraded` for about 15 seconds after the laptop slept for more than an hour is expected. The autoscaler's access token ran out during the sleep, so its first request is refused (`FailedGetScale`, message `Unauthorized`). It then fetches a new token, and its next round 15 seconds later works ([details](game-days/2026-12-05.md#after-the-game-day-argo-cd-said-degraded)). If `Degraded` lasts longer, ask Argo CD which resource caused it:
+  ```bash
+  kubectl -n argocd get application shopops -o jsonpath='{.status.health.status}  {.status.health.message}{"\n"}'
+  ```
+  The message names the resource, for example `Caused by autoscaling/HorizontalPodAutoscaler:shopops/api`. Argo CD 3 no longer stores each resource's health in the Application, so `.status.resources` cannot tell you.
 - **Port-forwards** (Grafana and the rest) do not survive; start them again.
-- **Alerts:** a ShopOps alert in the first minutes after waking usually means pods are still starting, so wait 2–5 minutes. Sleep itself no longer pages: the rules are false when their data is hours old. Before chart 0.8.1 the API alert fired after sleep ([the 05:07 alert](game-days/2026-12-05.md#the-0507-alert)).
+- **Alerts:** a ShopOps alert in the first minutes after waking usually means pods are still starting, so wait 2–5 minutes. Sleep itself no longer pages: the rules are false when their data is hours old. Before chart 0.8.1 the API alert fired after sleep ([the 05:07 alert](game-days/2026-12-05.md#the-0507-alert)). The same rule has a cost: a problem that begins while the laptop sleeps, like a missed backup, usually pages only about 10 minutes after the laptop is opened. An alert must stay true for its `for:` time, and after every sleep its data is too old to count, so the wait starts again.
 
 ## Silence alerts during planned work
 
