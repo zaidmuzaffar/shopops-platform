@@ -11,9 +11,10 @@ helm.sh/chart: {{ printf "%s-%s" .Chart.Name .Chart.Version }}
 {{ printf "%s:%s" .repository .tag }}
 {{- end }}
 
-{{/* Labels for pod templates of the database and web pods. They leave out the chart
+{{/* Labels for every pod template (API, web, database and jobs). They leave out the chart
      and app version on purpose: a label change in a pod template restarts the pods, and
-     a new chart version should not restart the database. */}}
+     a new chart version should not restart anything. Until chart 0.8.2 the API pods had
+     the full set, so every chart release restarted the API. */}}
 {{- define "shopops.podLabels" -}}
 app.kubernetes.io/part-of: shopops
 {{- end }}
