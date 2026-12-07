@@ -1,5 +1,6 @@
 # Safety net first: before creating anything else, make sure any spend is noticed.
-# AWS Budgets: the first two budgets in an account are free.
+# AWS Budgets: budgets that only send alerts are free; only budgets with actions are
+# limited (the first two are free). See docs/cost-report.md.
 resource "aws_budgets_budget" "monthly" {
   name         = "shopops-monthly-cost"
   budget_type  = "COST"

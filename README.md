@@ -51,6 +51,8 @@ The application itself is deliberately small. The interesting part is everything
 
 Every finished phase is tagged (`phase-0` … `phase-7`). Open a tag on GitHub to see the repository exactly as it was at that point.
 
+**What it costs.** Nothing so far. The cluster runs on the laptop, CI and images are free for a public repository, and AWS is paid from Free Tier credits: $5.30 of $140 used, almost all of it by disks left over from a course before ShopOps, found and deleted while writing the [cost report](docs/cost-report.md). The report also covers what keeps it free, what a week in the cloud will cost, and what the same platform would cost a company.
+
 ## The app
 
 | Part | Tech | Path |
@@ -222,7 +224,7 @@ k8s/helm/shopops  Helm chart: app, alerts, dashboard, backups, sealed secret, TL
 k8s/monitoring    Settings for the monitoring stack: Prometheus, Grafana, Alertmanager (phases 6, 8)
 argocd/           Argo CD application (phase 5)
 loadtest/         k6 load test (phase 7)
-docs/             Phase notes, the runbook, postmortems and game day reports
+docs/             Phase notes, the runbook, postmortems, game day reports and the cost report
 ```
 
 ## Author
