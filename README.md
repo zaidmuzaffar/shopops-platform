@@ -35,6 +35,8 @@ The application itself is deliberately small. The interesting part is everything
                S3 state with locking · GitHub OIDC role · budget alerts
 ```
 
+The [architecture document](docs/architecture.md) explains each part, how a change, a request and an alert travel through the system, the design decisions and their costs, and what changes in the cloud.
+
 ## Roadmap
 
 | Phase | What | Status |
@@ -47,9 +49,9 @@ The application itself is deliberately small. The interesting part is everything
 | 5 | GitOps with Argo CD: auto-sync, prune, self-heal, rollback by `git revert` | ✅ |
 | 6 | Observability: `/metrics`, Prometheus, Grafana dashboard, alert rules | ✅ |
 | 7 | Security & reliability: backups with a restore test, sealed secrets, TLS, k6 load test | ✅ |
-| 8 | Docs: architecture, runbook, incident postmortem, cost report | ⏳ in progress |
+| 8 | Docs and operations: architecture, runbook, incident postmortem, game day, cost report, alerts to Slack | ✅ |
 
-Every finished phase is tagged (`phase-0` … `phase-7`). Open a tag on GitHub to see the repository exactly as it was at that point.
+Every finished phase is tagged (`phase-0` … `phase-8`). Open a tag on GitHub to see the repository exactly as it was at that point.
 
 **What it costs.** Nothing so far. The cluster runs on the laptop, CI and images are free for a public repository, and AWS is paid from Free Tier credits: $5.30 of $140 used, almost all of it by disks left over from a course before ShopOps, found and deleted while writing the [cost report](docs/cost-report.md). The report also covers what keeps it free, what a week in the cloud will cost, and what the same platform would cost a company.
 
@@ -224,7 +226,7 @@ k8s/helm/shopops  Helm chart: app, alerts, dashboard, backups, sealed secret, TL
 k8s/monitoring    Settings for the monitoring stack: Prometheus, Grafana, Alertmanager (phases 6, 8)
 argocd/           Argo CD application (phase 5)
 loadtest/         k6 load test (phase 7)
-docs/             Phase notes, the runbook, postmortems, game day reports and the cost report
+docs/             Architecture, phase notes, the runbook, postmortems, game day reports, cost report
 ```
 
 ## Author
