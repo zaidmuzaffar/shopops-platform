@@ -1,0 +1,144 @@
+# Cloud week
+
+> **Status:** plan, written on 9 December 2026. The results are added to this document during and after the week.
+
+| | |
+|---|---|
+| **What** | ShopOps runs for 7 days on AWS: k3s on one EC2 instance, deployed by Argo CD from Git |
+| **Why** | To show, with measured numbers, that the platform runs on real cloud infrastructure, comes back after losing its server, and can be removed without leftovers |
+| **Budget** | About $17.50 of AWS Free plan credits ([cost report](cost-report.md#the-cloud-week-what-it-will-cost)) |
+| **Deadline** | Before the AWS Free plan ends, about 20 March 2027 |
+
+## Why
+
+Until now ShopOps has only run on a laptop. The [architecture document](architecture.md#the-cloud-week) and the [cost report](cost-report.md) end with one planned step: run the same platform in the cloud for a week, then destroy it. This document is the plan for that week. Nobody needs the shop to be online; what has to come out of the week is evidence: numbers that can be checked, written up in this document, the README and the case study.
+
+## Goals
+
+1. Run the same chart, Argo CD and monitoring stack on AWS for 7 days, with the images CI pushes to GHCR, HTTPS with a trusted certificate, alerts in Slack and daily backups copied to S3.
+2. Measure four things: how long the platform takes to come back after losing its server, how often it was up, how fast it answers over the internet, and what the week cost.
+3. Remove everything with `terraform destroy` and prove with a scan that nothing is left.
+4. Write down the results, including everything that went wrong.
+
+## Non-goals
+
+- High availability. One instance is a single point of failure, and that is accepted for a week.
+- Real users or real data.
+- Anything from the company version in the cost report: EKS, RDS, a load balancer, a NAT gateway, Elastic IPs, a paid domain.
+
+## What would make it a failure, even if the shop works
+
+- Anything still running or billed after the week.
+- A secret in Git, in a log, in a screenshot, in the instance's user data or in the Terraform state.
+- An upgrade of the AWS account to the Paid plan.
+- A recovery time that hides manual work. Every manual step is counted and listed next to the number.
+
+## Constraints
+
+- **AWS Free plan.** Only the instance types it allows; `m7i-flex.large` (2 vCPUs, 8 GB) is the only one big enough for Argo CD and the monitoring stack on top of the app. About $134 of credits are left.
+- **No way in except HTTP and HTTPS.** The instance uses the `web` security group that Terraform already has. There is no SSH and no key pair.
+- **The laptop cluster keeps running.** Both clusters follow the same `main` branch and post to the same Slack channel.
+- **CI can only read AWS.** Its role plans but never applies, so every `apply` and `destroy` runs from the laptop, as before.
+
+## Options considered
+
+### How the cluster is built
+
+| Option | For | Against |
+|---|---|---|
+| **Terraform creates the instance; on first boot the instance installs k3s and the add-ons and hands the app to Argo CD** (chosen) | The whole platform comes back from Git with one command, so the recovery time can be measured | The first-boot script has to be right; mistakes show up only on a real instance |
+| Terraform creates the instance; the rest is typed by hand over Session Manager | Every step is visible and easy to debug | Losing the server means an hour of typing, so a recovery time means nothing |
+| EKS, RDS and a load balancer | What a company would run | About $285 a month, and against the project's rules |
+
+### Name and HTTPS
+
+| Option | For | Against |
+|---|---|---|
+| A name made from the IP address, such as `1-2-3-4.sslip.io` | No sign-up | sslip.io is not on the [Public Suffix List](https://publicsuffix.org/list/), so Let's Encrypt counts every sslip.io certificate in the world against one limit of 50 a week; the name also changes with the IP |
+| A Let's Encrypt certificate for the bare IP address | No name needed | The address looks like `https://1.2.3.4`, changes when the server is rebuilt, and needs six-day certificates |
+| **A free DuckDNS name, such as `<name>.duckdns.org`** (chosen) | `duckdns.org` is on the Public Suffix List, so the name has its own Let's Encrypt limits; the name stays the same when the server is rebuilt | Needs a free DuckDNS account and a token, which is one more secret |
+
+## Design
+
+### Infrastructure: `infra/cloud-week/`
+
+A separate Terraform configuration with its own state file (`shopops/cloud-week.tfstate` in the existing state bucket). The end of the week is `terraform destroy` in this folder, and it cannot touch the VPC, the CI role or the budget. It reads the VPC, the public subnet and the `web` security group from the outputs of the main configuration.
+
+| Resource | Details |
+|---|---|
+| EC2 instance | `m7i-flex.large`, Ubuntu 24.04 LTS, public subnet with a public IPv4 address, `web` security group only, encrypted 30 GB gp3 disk, IMDSv2 only with a hop limit of 1, so pods on the cluster network cannot reach the instance's credentials |
+| IAM role for the instance | Session Manager; read and write in its own S3 prefix; read both parameters and write only the sealing key; nothing else |
+| S3 bucket for backups | Private, encrypted, copies expire after 14 days; `terraform destroy` deletes it with its contents |
+| Two SecureString parameters | `/shopops/cloud-week/sealing-key` and `/shopops/cloud-week/duckdns-token`. Terraform creates them with a write-only placeholder (Terraform 1.11 or newer), so their real values never enter the state; `destroy` deletes them |
+| Variable `week_ends_at` | The date and time the week ends; it has no default, so it is always set on purpose |
+
+### First boot
+
+The instance's user data is a script from the repo. It contains no secrets: it reads them from the two parameters. In order:
+
+1. Set a timer that shuts the instance down at `week_ends_at`. A shutdown from inside stops the instance, so compute billing ends even if the week is forgotten.
+2. Point the DuckDNS name at the instance's public IP.
+3. Install k3s (pinned version) and Helm.
+4. Restore the Sealed Secrets key from its parameter if one is saved there; on the very first boot, let the controller create a key and save it to the parameter.
+5. Install Sealed Secrets, cert-manager, kube-prometheus-stack and Argo CD, all pinned to the versions the laptop runs.
+6. Create the Argo CD application `shopops-cloud`, which follows `main` with `values.yaml` and `values-cloud.yaml`.
+7. Start a timer that copies new backup files to S3 every hour.
+
+### Secrets
+
+The cloud cluster gets its own Sealed Secrets key; the laptop's key never leaves the laptop. After the first boot, the database password (a new one) and the Slack webhook URL are sealed for the cloud key and committed to `values-cloud.yaml`. The saved key means a rebuilt server opens the same sealed values, so a rebuild needs no new commit. The Let's Encrypt account is created without an email address.
+
+### The app
+
+- `k8s/helm/shopops/values-cloud.yaml`: GHCR images pinned to the commit SHA CI built (never `latest`), the DuckDNS name, a Let's Encrypt issuer instead of the local CA, replica counts and memory sized for one 8 GB node.
+- A new chart template for the Let's Encrypt issuer (staging first, then production, so failed tries do not use up the real limits).
+- Every Slack message says which cluster sent it, for example `[cloud] FIRING: ShopOpsApiUnavailable`.
+
+### Access
+
+No SSH. A shell on the instance comes from AWS Session Manager. Argo CD and Grafana stay private and are opened through Session Manager port forwarding; only the shop is public.
+
+### Backups
+
+The daily backup job runs unchanged in the cluster. The instance itself copies the dump files to S3, so no pod holds AWS credentials. To restore after losing the server, the files are copied back from S3 and the existing restore job from the [runbook](runbook.md) runs.
+
+## What gets measured
+
+| Measurement | How | Recorded as |
+|---|---|---|
+| Setup time | From `terraform apply` until the shop answers over HTTPS | Minutes, and each manual step |
+| Recovery after losing the server | On day 3 or 4: `terraform apply -replace` on the instance, then the restore from S3, until the old products are back | Minutes, and each manual step |
+| Uptime | A GitHub Actions workflow requests `/readyz` over HTTPS every 15 minutes; that path goes through Nginx and the API to the database | Checks passed out of checks run |
+| Speed over the internet | The existing k6 load test, run from the laptop against the public address | Requests, error rate, p95 |
+| Cost | Cost Explorer every day; the invoice after the month closes | Dollars, against the $17.50 estimate |
+| Leftovers | The region scan from the cost report, after `destroy` | Instances, disks and addresses left: should be 0 |
+
+## Steps
+
+1. This plan.
+2. `infra/cloud-week/` and the first-boot script. Nothing is created yet.
+3. The app changes: `values-cloud.yaml`, the Let's Encrypt issuer, the cluster name in Slack, the `shopops-cloud` application.
+4. The uptime workflow. It does nothing until the repository variable `SHOP_URL` is set.
+5. Launch: create the DuckDNS name and save its token in Parameter Store, `terraform apply`, seal the two secrets for the cloud key, switch from the staging certificate to the real one, set `SHOP_URL`. Day 1 starts.
+6. Day 3 or 4: lose the server and bring it back, timed. Run the load test.
+7. Day 7: the instance stops itself. `terraform destroy`, the region scan, the final numbers in this document, then the README, the case study and the CV.
+
+## Risks
+
+| Risk | What happens |
+|---|---|
+| The week is forgotten | The instance stops itself at `week_ends_at`; the budget alerts at $1, $5 and $20 still fire |
+| Let's Encrypt refuses or limits | Staging first; the name never changes, so a rebuild counts as a renewal |
+| The first boot fails halfway | Its log is read over Session Manager, the script is fixed in Git, and `terraform apply -replace` starts again |
+| Memory runs out on one node | Replicas and limits are sized for 8 GB and watched in Grafana |
+| DuckDNS is down | The uptime checks fail and are recorded as they are |
+
+## After the week
+
+- `terraform destroy` in `infra/cloud-week/`, then the region scan and a check that the two parameters are gone.
+- Point the DuckDNS name away and create a new token, then remove `SHOP_URL`.
+- The main configuration (VPC, CI role, budget) costs nothing and stays until it is removed before the Free plan ends.
+
+## Results
+
+*To be filled in during and after the week.*

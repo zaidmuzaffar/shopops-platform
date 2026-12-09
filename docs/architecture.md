@@ -143,6 +143,8 @@ Before the AWS Free plan ends (about 20 March 2027), ShopOps will run for one we
 - The instance gets a public IPv4 address behind the `web` security group that Terraform already has, which lets in only HTTP and HTTPS.
 - At the end: `terraform destroy` and a scan of every region, so that nothing is left running.
 
+The full plan, and later its results, is in [cloud-week.md](cloud-week.md).
+
 ## Further reading
 
 - [README](../README.md): how to run it, the alerts, backups and the load test
