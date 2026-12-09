@@ -329,6 +329,118 @@ A red FIRING message appears in #alerts within about 30 seconds, and a green RES
 
 During the [cloud week](cloud-week.md) the same chart also runs on one EC2 instance, `shopops-cloud`, at `https://shopops-zaid.duckdns.org`. Its alerts arrive in the same Slack channel and start with `[cloud]`. There is no SSH: the way in is AWS Session Manager, which needs its plugin on the Mac (`brew install --cask session-manager-plugin`). Commands for the Mac run from the repository root; commands for the instance run in a Session Manager shell.
 
+### Launch day
+
+The [steps](cloud-week.md#steps) in commands. Secrets are typed at a prompt that does not echo, never pasted into a command, and never in a screenshot.
+
+**Before the day.** The Session Manager plugin works if this prints a version:
+
+```bash
+session-manager-plugin --version
+```
+
+The cloud pulls the app's images from GHCR without a login, so the packages must be public. Both lines must end in `200`; otherwise make the package public on GitHub (its page → Package settings → Change visibility):
+
+```bash
+TAG=$(grep -oE '[0-9a-f]{40}' k8s/helm/shopops/values-cloud.yaml | head -n 1)
+for s in api web; do
+  T=$(curl -s "https://ghcr.io/token?scope=repository:zaidmuzaffar/shopops-$s:pull" | python3 -c 'import json,sys; print(json.load(sys.stdin)["token"])')
+  curl -sI -o /dev/null -w "shopops-$s %{http_code}\n" -H "Authorization: Bearer $T" -H "Accept: application/vnd.oci.image.index.v1+json, application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.list.v2+json, application/vnd.docker.distribution.manifest.v2+json" "https://ghcr.io/v2/zaidmuzaffar/shopops-$s/manifests/$TAG"
+done
+```
+
+**1. Create the instance.** The week ends seven days from now:
+
+```bash
+cd infra/cloud-week
+B=$(terraform -chdir=.. output -raw state_bucket)
+printf 'state_bucket = "%s"\nweek_ends_at = "%s"\n' "$B" "$(date -u -v+7d +%Y-%m-%dT%H:%M:%SZ)" > terraform.tfvars
+terraform init -backend-config="bucket=$B"
+terraform plan -out=cloud-week.tfplan
+```
+
+The plan must end with `11 to add, 0 to change, 0 to destroy` ([how to read it](../infra/cloud-week/README.md#plan-read-apply)). Then:
+
+```bash
+date -u
+terraform apply cloud-week.tfplan
+cd ../..
+```
+
+The time `date -u` printed is T0.
+
+**2. Save the DuckDNS token**, right after the apply. Copy it from the DuckDNS page and paste it at the prompt. It reaches AWS through stdin, so it is never in a process list or the shell history:
+
+```bash
+read -rs "TOKEN?DuckDNS token: "
+printf '%s' "$TOKEN" | aws ssm put-parameter --name /shopops/cloud-week/duckdns-token --type SecureString --overwrite --value file:///dev/stdin > /dev/null
+unset TOKEN
+```
+
+Within a minute the DuckDNS page shows the instance's IP, the same as `terraform -chdir=infra/cloud-week output -raw public_ip`.
+
+**3. [Follow the first boot](#follow-the-first-boot)** until `First boot done`.
+
+**4. Seal the secrets for the cloud's key.** The first boot saved the key's public half in Parameter Store. The new database password goes straight from `openssl` into `kubeseal`, so nobody ever sees it. The Slack webhook is the laptop's:
+
+```bash
+aws ssm get-parameter --name /shopops/cloud-week/sealing-key/tls.crt --with-decryption --query Parameter.Value --output text > /tmp/shopops-cloud.crt
+git switch main && git pull --ff-only && git switch -c cloud-week-sealed
+DB=$(openssl rand -hex 24 | tr -d '\n' | kubeseal --raw --cert /tmp/shopops-cloud.crt --namespace shopops --name shopops-db)
+read -rs "SLACK_URL?Slack webhook URL: "
+SLACK=$(printf '%s' "$SLACK_URL" | kubeseal --raw --cert /tmp/shopops-cloud.crt --namespace shopops --name shopops-slack)
+unset SLACK_URL
+sed -i '' -e "s|sealedPassword: \"\"|sealedPassword: \"$DB\"|" -e "s|sealedWebhookURL: \"\"|sealedWebhookURL: \"$SLACK\"|" k8s/helm/shopops/values-cloud.yaml
+bash k8s/helm/shopops/tests/render-test.sh && git diff --stat
+```
+
+Then commit, open the PR and merge it once CI is green:
+
+```bash
+git add -u && git commit -m "Cloud week: secrets sealed for the cloud cluster" && git push -u origin cloud-week-sealed && gh pr create --fill && sleep 20 && gh pr checks --watch && gh pr merge --merge --delete-branch && git switch main && git pull --ff-only
+```
+
+Argo CD syncs within 3 minutes. On the instance, `sudo kubectl -n shopops get pods` then shows the database and the API ready.
+
+**5. The real certificate.** On the instance, wait until the staging certificate shows `READY True`:
+
+```bash
+sudo kubectl -n shopops get certificate
+```
+
+On the Mac, switch to production:
+
+```bash
+git switch main && git pull --ff-only && git switch -c cloud-week-certificate && sed -i '' 's/environment: staging /environment: production /' k8s/helm/shopops/values-cloud.yaml && git add -u && git commit -m "Cloud week: real certificate" && git push -u origin cloud-week-certificate && gh pr create --fill && sleep 20 && gh pr checks --watch && gh pr merge --merge --delete-branch && git switch main && git pull --ff-only
+```
+
+cert-manager keeps the staging certificate until it is asked again. On the instance, once the Issuer shows the production URL (Argo CD syncs within 3 minutes), delete it:
+
+```bash
+sudo kubectl -n shopops get issuer letsencrypt -o jsonpath='{.spec.acme.server}{"\n"}'
+sudo kubectl -n shopops delete secret shopops-tls
+```
+
+When `sudo kubectl -n shopops get certificate` shows `READY True` again, on the Mac:
+
+```bash
+curl -fsS -o /dev/null -w '%{http_code}\n' https://shopops-zaid.duckdns.org/readyz
+```
+
+`200` without `-k` means browsers trust the certificate. This time is T_ready.
+
+**6. Turn on the uptime checks:**
+
+```bash
+gh variable set SHOP_URL --body https://shopops-zaid.duckdns.org
+gh workflow enable uptime.yml
+gh workflow run uptime.yml
+```
+
+A minute later `gh run list --workflow uptime.yml --limit 1` shows it green.
+
+**7. Record** T0, T_ready and every step that needed a hand in the [results](cloud-week.md#results).
+
 ### Open a shell on the instance
 
 ```bash
