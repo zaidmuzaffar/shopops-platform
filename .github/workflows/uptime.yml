@@ -1,0 +1,31 @@
+# Uptime during the cloud week (docs/cloud-week.md). Every 15 minutes GitHub checks from
+# outside that the shop answers over HTTPS with a valid certificate, and that the API and its
+# database are ready (/readyz goes through Nginx to the API). The run history is the record.
+#
+# SHOP_URL is a repository variable that exists only during the week, and the workflow is
+# disabled outside it (commands in docs/runbook.md#cloud-week):
+#   gh variable set SHOP_URL --body https://shopops-zaid.duckdns.org
+#   gh workflow enable uptime.yml
+name: Uptime
+
+on:
+  schedule:
+    - cron: "*/15 * * * *"   # GitHub may start a scheduled run a few minutes late
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  readyz:
+    name: Shop answers over HTTPS
+    if: vars.SHOP_URL != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: GET /readyz (fails on an HTTP error or an untrusted certificate)
+        env:
+          SHOP_URL: ${{ vars.SHOP_URL }}
+        run: |
+          curl --fail --silent --show-error --max-time 20 -o /dev/null \
+            -w '%{http_code} %{time_total}s\n' "$SHOP_URL/readyz"
