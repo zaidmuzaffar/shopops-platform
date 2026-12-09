@@ -62,9 +62,11 @@ assert_status "empty" 1 param_has_value ""
 assert_status "real value" 0 param_has_value "-----BEGIN CERTIFICATE-----"
 
 # --- DuckDNS before the token is saved: exit 75, so systemd tries again ---
-HOSTNAME_FQDN=shopops-zaid.duckdns.org
-PARAM_DUCKDNS_TOKEN=/shopops/cloud-week/duckdns-token
-AWS_REGION=us-east-1
+# The settings load_env reads on the instance. Only the sourced script uses them, so they
+# are exported: otherwise ShellCheck reports them as unused (SC2034).
+export HOSTNAME_FQDN=shopops-zaid.duckdns.org
+export PARAM_DUCKDNS_TOKEN=/shopops/cloud-week/duckdns-token
+export AWS_REGION=us-east-1
 aws() { echo unset; }
 curl() { echo "curl must not run while the token is unset" >&2; return 99; }
 status=0
