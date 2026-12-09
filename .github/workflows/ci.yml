@@ -135,11 +135,18 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: ShellCheck the first-boot script
-        run: shellcheck infra/cloud-week/first-boot.sh infra/cloud-week/tests/first-boot-test.sh
+      - name: ShellCheck the cloud week scripts
+        run: shellcheck infra/cloud-week/first-boot.sh infra/cloud-week/tests/first-boot-test.sh k8s/helm/shopops/tests/render-test.sh
 
       - name: First-boot script tests
         run: bash infra/cloud-week/tests/first-boot-test.sh
+
+      - uses: azure/setup-helm@v4
+        with:
+          version: v4.3.1   # the version the laptop runs
+
+      - name: Chart render tests (laptop and cloud)
+        run: bash k8s/helm/shopops/tests/render-test.sh
 
       - uses: hashicorp/setup-terraform@v3
         with:

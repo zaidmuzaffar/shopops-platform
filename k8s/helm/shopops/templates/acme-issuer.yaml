@@ -1,0 +1,27 @@
+{{- $tls := .Values.ingress.tls }}
+{{- if and .Values.ingress.enabled $tls.enabled $tls.acme.enabled }}
+# Let's Encrypt for the cloud week (docs/cloud-week.md). The Ingress's cert-manager annotation
+# names this Issuer (ingress.tls.issuer). cert-manager proves the host name with an HTTP-01
+# challenge that Traefik answers on port 80. Staging first: its certificates are not trusted
+# by browsers, but its limits are generous. No email address: the ACME account needs none.
+# Each environment keeps its own account key, so switching to production starts cleanly.
+apiVersion: cert-manager.io/v1
+kind: Issuer
+metadata:
+  name: {{ $tls.issuer }}
+  labels:
+    {{- include "shopops.labels" . | nindent 4 }}
+spec:
+  acme:
+    {{- if eq $tls.acme.environment "production" }}
+    server: https://acme-v02.api.letsencrypt.org/directory
+    {{- else }}
+    server: https://acme-staging-v02.api.letsencrypt.org/directory
+    {{- end }}
+    privateKeySecretRef:
+      name: {{ $tls.issuer }}-{{ $tls.acme.environment }}-account-key
+    solvers:
+      - http01:
+          ingress:
+            ingressClassName: {{ .Values.ingress.className }}
+{{- end }}

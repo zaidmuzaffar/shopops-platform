@@ -1,0 +1,40 @@
+# The cloud week (docs/cloud-week.md): the same chart on one k3s server on AWS for a week.
+# Argo CD's shopops-cloud application (argocd/shopops-cloud-app.yaml) reads values.yaml and
+# then this file. Sized for one node with 8 GB; requests and limits are the laptop's.
+# Check what it renders: bash k8s/helm/shopops/tests/render-test.sh
+
+images:
+  api:
+    repository: ghcr.io/zaidmuzaffar/shopops-api
+    tag: "ab0142d3cf43581ff455effe1c8a98cbec079dd0"   # a main commit CI built, scanned and pushed; renewed on launch day
+  web:
+    repository: ghcr.io/zaidmuzaffar/shopops-web
+    tag: "ab0142d3cf43581ff455effe1c8a98cbec079dd0"
+  pullPolicy: IfNotPresent   # a commit's image never changes, so a cached copy is always right
+
+db:
+  # The laptop's value cannot open on the cloud server, which has its own Sealed Secrets key.
+  # Filled on launch day with a new password sealed for that key (docs/runbook.md#cloud-week).
+  sealedPassword: ""
+
+api:
+  autoscaling:
+    maxReplicas: 4
+
+web:
+  replicas: 2
+
+ingress:
+  host: shopops-zaid.duckdns.org
+  tls:
+    issuer: letsencrypt    # templates/acme-issuer.yaml creates it
+    localCA: false
+    redirectPort: ""       # the standard HTTPS port, 443
+    acme:
+      enabled: true
+      environment: staging   # production only after staging has issued a certificate
+
+alerting:
+  clusterName: cloud
+  slack:
+    sealedWebhookURL: ""   # filled on launch day, sealed for the cloud server's key

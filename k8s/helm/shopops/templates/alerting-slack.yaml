@@ -52,8 +52,9 @@ spec:
             key: webhook-url
           sendResolved: true   # also post when it is fixed (green instead of red)
           # Alertmanager templates, kept away from Helm by the backquotes. Slack needs &, < and >
-          # escaped in message text. The title links to the alert's runbook once it has one.
-          title: {{`'{{ .Status | toUpper }}: {{ .GroupLabels.alertname }}'`}}
+          # escaped in message text. The title links to the alert's runbook once it has one, and
+          # starts with the cluster's name, so the laptop and the cloud can share one channel.
+          title: '[{{ $.Values.alerting.clusterName }}] {{`{{ .Status | toUpper }}: {{ .GroupLabels.alertname }}`}}'
           titleLink: {{`'{{ (index .Alerts 0).Annotations.runbook_url }}'`}}
           text: |-
             {{`{{ range .Alerts -}}

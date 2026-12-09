@@ -1,0 +1,32 @@
+# The cloud week (docs/cloud-week.md): the same chart from main, with values-cloud.yaml on
+# top. The cloud server's first boot applies this file (infra/cloud-week/first-boot.sh).
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: shopops-cloud
+  namespace: argocd
+spec:
+  project: default
+  source:
+    repoURL: https://github.com/zaidmuzaffar/shopops-platform.git
+    targetRevision: main
+    path: k8s/helm/shopops
+    helm:
+      valueFiles:
+        - values.yaml
+        - values-cloud.yaml
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: shopops
+  syncPolicy:
+    automated:
+      prune: true      # delete from the cluster what was deleted from Git
+      selfHeal: true   # undo manual changes made directly in the cluster
+    syncOptions:
+      - CreateNamespace=true   # a new server has no shopops namespace yet
+    retry:                     # on a new server the first sync can fail while add-ons start
+      limit: 10
+      backoff:
+        duration: 30s
+        factor: 2
+        maxDuration: 5m
