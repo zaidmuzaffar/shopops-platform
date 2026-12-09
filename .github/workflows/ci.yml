@@ -127,3 +127,16 @@ jobs:
 
       - name: Terraform plan
         run: terraform plan -input=false -var="alert_email=${{ secrets.ALERT_EMAIL }}"
+
+  # The cloud week (docs/cloud-week.md): the checks that need no cloud account.
+  cloud-week:
+    name: Cloud week checks
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: ShellCheck the first-boot script
+        run: shellcheck infra/cloud-week/first-boot.sh infra/cloud-week/tests/first-boot-test.sh
+
+      - name: First-boot script tests
+        run: bash infra/cloud-week/tests/first-boot-test.sh

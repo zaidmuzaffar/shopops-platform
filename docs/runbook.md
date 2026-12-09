@@ -8,7 +8,7 @@ Copy whole blocks. They contain no `#` comments and no `<placeholders>`, so they
 
 - [First five minutes](#first-five-minutes)
 - Alerts: [ShopOpsApiUnavailable](#shopopsapiunavailable) · [ShopOpsDatabaseDown](#shopopsdatabasedown) · [ShopOpsApiHighErrorRate](#shopopsapihigherrorrate) · [ShopOpsApiSlow](#shopopsapislow) · [ShopOpsBackupLate](#shopopsbackuplate) · [ShopOpsBackupMissing](#shopopsbackupmissing) · [KubeJobFailed](#kubejobfailed) · [Alerts that stay out of Slack](#alerts-that-stay-out-of-slack)
-- Routine work: [Run a backup now](#run-a-backup-now) · [Test a restore](#test-a-restore) · [Restore the live database](#restore-the-live-database) · [After the laptop wakes up or restarts](#after-the-laptop-wakes-up-or-restarts) · [Silence alerts during planned work](#silence-alerts-during-planned-work) · [Send a test alert](#send-a-test-alert)
+- Routine work: [Run a backup now](#run-a-backup-now) · [Test a restore](#test-a-restore) · [Restore the live database](#restore-the-live-database) · [After the laptop wakes up or restarts](#after-the-laptop-wakes-up-or-restarts) · [Silence alerts during planned work](#silence-alerts-during-planned-work) · [Send a test alert](#send-a-test-alert) · [Cloud week](#cloud-week)
 
 ## First five minutes
 
@@ -324,3 +324,98 @@ amtool alert add alertname=ShopOpsTest namespace=shopops severity=warning \
 ```
 
 A red FIRING message appears in #alerts within about 30 seconds, and a green RESOLVED message about 5 minutes later.
+
+## Cloud week
+
+During the [cloud week](cloud-week.md) the same chart also runs on one EC2 instance, `shopops-cloud`, at `https://shopops-zaid.duckdns.org`. Its alerts arrive in the same Slack channel and start with `[cloud]`. There is no SSH: the way in is AWS Session Manager, which needs its plugin on the Mac (`brew install --cask session-manager-plugin`). Commands for the Mac run from the repository root; commands for the instance run in a Session Manager shell.
+
+### Open a shell on the instance
+
+```bash
+ID=$(terraform -chdir=infra/cloud-week output -raw instance_id)
+aws ssm start-session --target "$ID"
+```
+
+On the instance every command needs `sudo`, and `kubectl` works as on the laptop: `sudo kubectl get pods -A`. `exit` closes the session.
+
+### Follow the first boot
+
+On the instance:
+
+```bash
+sudo tail -n 40 -f /var/log/shopops-first-boot.log
+```
+
+It ends with `First boot done in ...`, and `/var/lib/shopops/first-boot.done` then holds the start, the end and the seconds it took. If it stopped with an error, the last lines name the step. Fix the cause in Git, then [rebuild the server](#rebuild-the-server).
+
+Whether DuckDNS follows the instance's IP:
+
+```bash
+sudo journalctl -u shopops-duckdns --no-pager -n 20
+```
+
+`now points at` means it does. `The DuckDNS token is not saved in Parameter Store yet` means the launch step that saves the token has not run yet; the service tries again every 30 seconds.
+
+### Open Argo CD or Grafana
+
+They are not public. Forward a port, in two terminals. On the instance:
+
+```bash
+sudo kubectl -n argocd port-forward svc/argocd-server 8080:443
+```
+
+On the Mac:
+
+```bash
+ID=$(terraform -chdir=infra/cloud-week output -raw instance_id)
+aws ssm start-session --target "$ID" --document-name AWS-StartPortForwardingSession --parameters '{"portNumber":["8080"],"localPortNumber":["8080"]}'
+```
+
+Then open https://localhost:8080; the certificate warning is expected. The user is `admin`, and the password comes from a second shell on the instance (never in a screenshot):
+
+```bash
+sudo kubectl -n argocd get secret argocd-initial-admin-secret -o jsonpath='{.data.password}' | base64 -d; echo
+```
+
+For Grafana, forward `svc/monitoring-grafana 3000:80` and use port 3000 in both commands. Its password:
+
+```bash
+sudo kubectl -n monitoring get secret monitoring-grafana -o jsonpath='{.data.admin-password}' | base64 -d; echo
+```
+
+### Rebuild the server
+
+This is also the week's recovery test. The instance, its disk and its IP are replaced; everything else comes back from Git and Parameter Store, and the data from S3. On the Mac:
+
+```bash
+date -u
+terraform -chdir=infra/cloud-week apply -replace=aws_instance.k3s
+```
+
+Terraform shows its plan and asks for `yes`: only `aws_instance.k3s` may be replaced. The first boot then runs again ([follow it](#follow-the-first-boot)), DuckDNS moves to the new IP, and the saved Sealed Secrets key opens the sealed values in Git. The database starts empty: [restore it from S3](#restore-from-s3).
+
+### Restore from S3
+
+Every hour the instance copies new dumps to S3. Once Argo CD has synced `shopops-cloud` on a rebuilt server, so that the `db-backups` volume exists, on the instance:
+
+```bash
+sudo shopops-fetch-backups
+```
+
+It lists the dumps it copied back. Then follow [Restore the live database](#restore-the-live-database) on the instance, with `sudo kubectl` in place of `kubectl`.
+
+### At the end of the week
+
+The instance stops itself at the time set in `week_ends_at`. Then, on the Mac:
+
+```bash
+terraform -chdir=infra/cloud-week destroy
+aws ssm describe-parameters --parameter-filters "Key=Name,Option=BeginsWith,Values=/shopops/cloud-week" --query 'Parameters[].Name'
+```
+
+`destroy` asks for `yes`, and the second command must print `[]`. Then run the region scan from the [cost report](cost-report.md#checking-it-again), point the DuckDNS name back at `127.0.0.1` and create a new token on duckdns.org, and stop the uptime check:
+
+```bash
+gh workflow disable uptime.yml
+gh variable delete SHOP_URL
+```
