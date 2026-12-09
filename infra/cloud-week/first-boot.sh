@@ -2,11 +2,10 @@
 # ShopOps cloud week: the first boot of the k3s instance (docs/cloud-week.md).
 #
 # The instance's user data (infra/cloud-week/user-data.yaml.tftpl) writes the settings to
-# /etc/shopops/cloud-week.env, downloads this file from GitHub, checks it against the
-# SHA-256 that Terraform computed from the same file, installs it as
-# /usr/local/sbin/shopops-first-boot and runs it once, as root, on the first boot. It
-# installs k3s and the add-ons at the versions the laptop runs and hands the app to Argo CD,
-# which deploys it from Git. The log is /var/log/shopops-first-boot.log.
+# /etc/shopops/cloud-week.env and this file, compressed, to /usr/local/sbin/shopops-first-boot,
+# then runs it once, as root, on the first boot. It installs k3s and the add-ons at the
+# versions the laptop runs and hands the app to Argo CD, which deploys it from Git. The log
+# is /var/log/shopops-first-boot.log.
 #
 # The same file also holds three small jobs that systemd runs later:
 #   shopops-first-boot duckdns-update   point the DuckDNS name at this instance (every boot)
