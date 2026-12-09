@@ -1,0 +1,14 @@
+#cloud-config
+# ShopOps cloud week (docs/cloud-week.md), rendered by instance.tf. Settings and the script
+# only: first-boot.sh reads the DuckDNS token and the sealing key from Parameter Store.
+write_files:
+  - path: /etc/shopops/cloud-week.env
+    permissions: "0600"
+    content: |
+      ${indent(6, env_file)}
+  - path: /usr/local/sbin/shopops-first-boot
+    permissions: "0755"
+    encoding: gz+b64
+    content: ${first_boot_gz_b64}
+runcmd:
+  - [/usr/local/sbin/shopops-first-boot]

@@ -67,19 +67,19 @@ A separate Terraform configuration with its own state file (`shopops/cloud-week.
 | Resource | Details |
 |---|---|
 | EC2 instance | `m7i-flex.large`, Ubuntu 24.04 LTS, public subnet with a public IPv4 address, `web` security group only, encrypted 30 GB gp3 disk, IMDSv2 only with a hop limit of 1, so pods on the cluster network cannot reach the instance's credentials |
-| IAM role for the instance | Session Manager; read and write in its own S3 prefix; read both parameters and write only the sealing key; nothing else |
+| IAM role for the instance | Session Manager; read and write in its own S3 prefix; read the three parameters and write only the two that hold the sealing key; nothing else. AWS's Session Manager policy also allows reading other parameters in the account, so none are kept there during the week |
 | S3 bucket for backups | Private, encrypted, copies expire after 14 days; `terraform destroy` deletes it with its contents |
-| Two SecureString parameters | `/shopops/cloud-week/sealing-key` and `/shopops/cloud-week/duckdns-token`. Terraform creates them with a write-only placeholder (Terraform 1.11 or newer), so their real values never enter the state; `destroy` deletes them |
+| Three SecureString parameters | `/shopops/cloud-week/sealing-key/tls.crt` and `/shopops/cloud-week/sealing-key/tls.key` (the key is split in two because a standard parameter holds at most 4 KB), and `/shopops/cloud-week/duckdns-token`. Terraform creates them with a write-only placeholder (Terraform 1.11 or newer), so their real values never enter the state; `destroy` deletes them |
 | Variable `week_ends_at` | The date and time the week ends; it has no default, so it is always set on purpose |
 
 ### First boot
 
-The instance's user data is a script from the repo. It contains no secrets: it reads them from the two parameters. In order:
+The instance's user data holds the settings and the script `infra/cloud-week/first-boot.sh`, compressed to stay under EC2's 16 KB limit. It contains no secrets: the script reads them from Parameter Store. In order:
 
 1. Set a timer that shuts the instance down at `week_ends_at`. A shutdown from inside stops the instance, so compute billing ends even if the week is forgotten.
 2. Point the DuckDNS name at the instance's public IP.
 3. Install k3s (pinned version) and Helm.
-4. Restore the Sealed Secrets key from its parameter if one is saved there; on the very first boot, let the controller create a key and save it to the parameter.
+4. Restore the Sealed Secrets key from its two parameters if one is saved there; on the very first boot, let the controller create a key and save it to them.
 5. Install Sealed Secrets, cert-manager, kube-prometheus-stack and Argo CD, all pinned to the versions the laptop runs.
 6. Create the Argo CD application `shopops-cloud`, which follows `main` with `values.yaml` and `values-cloud.yaml`.
 7. Start a timer that copies new backup files to S3 every hour.
@@ -135,7 +135,7 @@ The daily backup job runs unchanged in the cluster. The instance itself copies t
 
 ## After the week
 
-- `terraform destroy` in `infra/cloud-week/`, then the region scan and a check that the two parameters are gone.
+- `terraform destroy` in `infra/cloud-week/`, then the region scan and a check that the three parameters are gone.
 - Point the DuckDNS name away and create a new token, then remove `SHOP_URL`.
 - The main configuration (VPC, CI role, budget) costs nothing and stays until it is removed before the Free plan ends.
 

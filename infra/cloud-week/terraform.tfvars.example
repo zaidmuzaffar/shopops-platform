@@ -1,0 +1,3 @@
+# Copy to terraform.tfvars, which Git ignores. README.md has a command that writes it.
+state_bucket = "printed by: terraform -chdir=.. output -raw state_bucket"
+week_ends_at = "2026-12-18T18:00:00+05:00"
