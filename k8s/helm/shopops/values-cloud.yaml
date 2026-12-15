@@ -15,7 +15,7 @@ images:
 db:
   # The laptop's value cannot open on the cloud server, which has its own Sealed Secrets key.
   # Filled on launch day with a new password sealed for that key (docs/runbook.md#cloud-week).
-  sealedPassword: ""
+  sealedPassword: "AgDYRsk7t1pX2eAKoKmZ0uV0lKotBmqmF64ZblnD27V4A/hjRcGY4/E0xlBzuMFBtEm37YyLnSFIpahr1uFmmc6C8HBLEJPGn1P1aCiJMjqk2Vu5wFS8NtqK5pUfNHxjxLuYyCcfaRRKZGuFIlH0AjCozIKUWQqpjOnoad66KrH9lkt5+xWcX2nEjLJbXM71ZMLlwrRn4NZ8a0DG+IjN9B+G4PhwvoXn4h6IFYN0TYvjGXyqdfLylDvdGHP9g4oY4fxpVSt2javKWk9RAwphjRjgAlhXBO6TjEW6JLDrvZv18oAhndfTHcsCLWKiTTi0qXpKfhvLtzmjndVGYqpINkfoq75dQCLdtiyU5pv2mDUCNMt6CNpJs6SK3aWBPHUIqCO2ozy0UWPM1WiC9K8jmsb9DvFL2cCanGsSjKEGizoIqh8dgx7vSumUvyV1Cy6bXg5FdsiLe4N/cUN8/IW0esPOCudpU6v/NinDGHWt6zSp+b8XgLDSaXwUUb7EJYY7C8V5r/Z1H24bbtJhdyNPfc+8juj40xOW/+g61g3d+23ovE3NsWVhpxV+Dpp5stJckgPNySEbMuq/pvSMrLnCxCAInUXloUC4eyg+nuLyy5g21BBxhupCQPLw1SN51Uy5AJIONDUdaqqCSMjw/X715eVLp9dNIemsnJTsvpJsUCzTYnsC6L4tYM3tdUkA6Zu+b154rTxPD8WCP4QP8KCMoiZHVCeqNhM/oFSfhyWsYVkOLYwTpi7SFYtMfaTWa0+WKJo="
 
 api:
   autoscaling:
@@ -37,4 +37,4 @@ ingress:
 alerting:
   clusterName: cloud
   slack:
-    sealedWebhookURL: ""   # filled on launch day, sealed for the cloud server's key
+    sealedWebhookURL: "AgDJXyRjPP8WnMSQr3um+ICL8HwFl4hCvjO5Wgz3rLBUP7sSDlVySBpPAIUQJbw5dcePVKk0h5ToQms3ljS+EzNaMWIW/qRDLt7bGhpq77wnyO/+em/jHwcMbPuSnFLi4KR2f0bfT4p/sw+Iv714/6CF/1FBC84yiUA2HHHBvVPRZoCIHfUqunoDjxzq6nh/9XTsuQPmm7nNjrnmXGlP7LVZe6hOs+mr/NK8TLyLajVaMZY3Ksq9LmXaPe+7m+R6lv52lzGuVBOI/HzVJtJOnDFhiqsPFgxOCqusYxDPapgkvPsAkS6i6v3hTyMnpDOR5etc+7t1CLVjEPQvamRjSN8CM+vxsrPnDCw4+LcCq4OX51FL6+5RB3FiZuJP8meIyk0Y2vgf/I2jABYSORcnlJUbeLkA73Z9LjMLV/A2cS9jSVao+77j+cCS/Vl6aeF31PqcBrdsBbGmxzq11+Mr2sBT5MJv7RD2kqMBayzLI8G1+DLKIL3/1V8SeugpuhIasukO+vPoimqCODtgZ337KL+9WHe94GWCOA1d4uAw2NKyi+4KJsDdTCdUBjXYrA5YQFVhWvRasbz+wJVX+0WI9xHMGOuRyn3g7bg05reNvgYL1OPYwQPsCqDnesPeNFx73x6CYSIogUKCiP3MvvqDDSktwt2+afMKA9t6BqVGxsEu/xo56Cx27PpTQEVVN2ClsjIQIX8AnEXB2YaIKLM4IXvJue3rFC+ansQKhrej2ZZ6HdcTHbpc8hbILIJ7zJbVjxwo/jSDmLgRTrbYndMkbEK4+Ur8oYjvkaQF4e27MI0v2Q4="   # filled on launch day, sealed for the cloud server's key
