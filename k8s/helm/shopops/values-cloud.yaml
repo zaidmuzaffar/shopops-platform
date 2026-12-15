@@ -32,7 +32,7 @@ ingress:
     redirectPort: ""       # the standard HTTPS port, 443
     acme:
       enabled: true
-      environment: staging   # production only after staging has issued a certificate
+      environment: production   # production only after staging has issued a certificate
 
 alerting:
   clusterName: cloud
