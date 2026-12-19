@@ -10,7 +10,10 @@ name: Uptime
 
 on:
   schedule:
-    - cron: "*/15 * * * *"   # GitHub may start a scheduled run a few minutes late
+    # Every 15 minutes, away from the hour and its quarters: GitHub delays scheduled runs when it
+    # is busy, most of all at the start of every hour, and may drop some. On "*/15" it ran 16
+    # times from 15 to 19 December instead of about 400 (docs/cloud-week.md#results).
+    - cron: "7,22,37,52 * * * *"
   workflow_dispatch:
 
 permissions:

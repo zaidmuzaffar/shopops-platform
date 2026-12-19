@@ -141,4 +141,65 @@ The daily backup job runs unchanged in the cluster. The instance itself copies t
 
 ## Results
 
-*To be filled in during and after the week.*
+Times are UTC. Uptime, cost and leftovers follow after the week ends on 22 December.
+
+| Measurement | Result |
+|---|---|
+| Setup time | 47 min, nearly all of it one-time work by hand; the first boot itself took 3 min 28 s |
+| Recovery after losing the server | 12 min 55 s until the old products were back; the shop answered over HTTPS after 6 min 23 s |
+| Speed over the internet | 5,375 requests, none failed, p95 255 ms, of which about 218 ms is the distance |
+| Uptime | After the week |
+| Cost | After the week |
+| Leftovers | After the week |
+
+### Setup, 15 December
+
+| Time | Step | By hand |
+|---|---|---|
+| 05:29:42 | `terraform apply`: the instance starts (T0) | The plan read, then `yes` |
+| 05:30:02 | The first boot starts: k3s, Sealed Secrets, cert-manager, monitoring and Argo CD, then the app is handed to Argo CD | No |
+| | The DuckDNS token is saved in Parameter Store | Typed at a hidden prompt |
+| 05:33:30 | The first boot is done, after 3 min 28 s | |
+| 06:00:41 | The database password and the Slack webhook are sealed for the cloud's key; [#27](https://github.com/zaidmuzaffar/shopops-platform/pull/27) merged at 06:02:18 | Yes |
+| 06:10:02 | The staging certificate is ready: switch to the real one, [#28](https://github.com/zaidmuzaffar/shopops-platform/pull/28) merged at 06:11:28, then the staging certificate deleted | Yes |
+| 06:16:49 | `/readyz` answers over HTTPS with a trusted certificate (T_ready) | |
+| about 06:27 | The uptime check is on, and its first run is green | Yes |
+
+Setup took **47 min 07 s**. The machine's part was quick; the rest was one-time work that a rebuild does not repeat, because the secrets can only be sealed once the first boot has made the key, and the real certificate waits for the staging one. The 27 minutes between the end of the first boot and the sealed secrets were also the first time in a Session Manager shell: which command runs on the Mac and which on the instance.
+
+### Recovery after losing the server, 19 December
+
+Before the drill a product, `Test after backup`, was added after that day's 08:00 backup, to see what a restore loses.
+
+| Time | Step | By hand |
+|---|---|---|
+| 11:06:46 | `terraform apply -replace=aws_instance.k3s` (T0). The plan replaces only the instance | The plan read, then `yes` |
+| | The old instance is destroyed in 53 s, the new one created in 17 s, with a new IP | No |
+| 11:13:09 | The shop answers over HTTPS, with an empty database | No |
+| 11:13–11:18 | In Session Manager: a pod mounts the backups volume, `shopops-fetch-backups` copies the 5 dumps back from S3, the API is scaled to 0 | Yes |
+| 11:18 | The restore job takes the newest dump (08:00 that day): 0 products before, 3 after, `RESTORE DONE`. The API is back to 2 pods | Yes |
+| 11:19:41 | The three products are back over HTTPS (T1) | |
+
+Recovery took **12 min 55 s**: 6 min 23 s until the shop answered over HTTPS, with nothing to do after `yes`, then 6 min 32 s of restoring by hand. DuckDNS followed the new IP, cert-manager got a new certificate, and the Sealed Secrets key saved in Parameter Store opened the sealed values already in Git: no re-sealing and no pull request, which is most of why recovery took a quarter of the setup time. `Test after backup` did not come back, as expected: the backups are daily, so a restore can lose up to a day of changes.
+
+### Speed over the internet, 19 December
+
+`k6 run -e BASE_URL=https://shopops-zaid.duckdns.org loadtest/shopops.js` from the laptop in Pakistan against the instance in Virginia (`us-east-1`): up to 50 shoppers, plus a product created, changed and deleted twice a second, for 2 min 31 s.
+
+| | |
+|---|---|
+| Requests | 5,375 (35.5 per second), none failed |
+| Checks | 5,375 of 5,375 passed |
+| Response time | fastest 218 ms, median 236 ms, p90 249 ms, p95 255 ms, slowest 336 ms |
+| Thresholds | All passed: p95 under 500 ms, under 1% failed, over 99% of checks passed |
+
+Almost all of each response time is the distance: the fastest request, 218 ms, is about one round trip between Pakistan and Virginia. Taking that away leaves roughly 18 ms of the server's own time at the median and 37 ms at p95, an estimate. On the laptop, with no network in between, p95 was 8 ms. The test also made fewer requests per second than on the laptop (about 50) for the same reason: each shopper waits for its two answers and then pauses for 1 s, so a round took 1.47 s instead of about 1 s. The server was not the limit.
+
+### Findings
+
+- **The backups volume needs a pod before a restore.** k3s's `local-path` storage creates a volume only when a pod first mounts it, so on a rebuilt server there is nothing for `shopops-fetch-backups` to copy into until the first backup at 08:00. The runbook said the volume would exist once Argo CD had synced; [Restore from S3](runbook.md#restore-from-s3) now starts a small pod first.
+- **Secret prompts.** A `read -rs` prompt shows nothing while you paste, and pasted together with the commands after it, it can take the next line as its answer. Each prompt in the runbook now has a block of its own.
+- **No `amtool` on the instance.** The laptop's restore silences an alert with `amtool`; the cloud's restore steps now leave it out.
+- **Let's Encrypt counts rebuilds.** Every rebuild asks for a new certificate for the same name, and Let's Encrypt issues at most 5 of those in 7 days, so "a rebuild counts as a renewal" in the risk table does not make rebuilds free. The week used 2.
+- **A rebuild brings a newer Ubuntu.** The drill's plan showed a new image: a new instance starts from Canonical's newest Ubuntu 24.04, while `ignore_changes = [ami]` keeps an ordinary `apply` from replacing the server for that reason alone.
+- **The uptime check ran far less often than scheduled.** On `*/15`, GitHub ran it 16 times from 15 to 19 December, all green, instead of about 400. [GitHub's documentation](https://docs.github.com/en/actions/using-workflows/events-that-trigger-workflows#schedule) says scheduled runs are delayed when it is busy, most of all at the start of every hour, and that some may be dropped. On 19 December the schedule moved to minutes 7, 22, 37 and 52.

@@ -369,10 +369,15 @@ cd ../..
 
 The time `date -u` printed is T0.
 
-**2. Save the DuckDNS token**, right after the apply. Copy it from the DuckDNS page and paste it at the prompt. It reaches AWS through stdin, so it is never in a process list or the shell history:
+**2. Save the DuckDNS token**, right after the apply. Run this line on its own, then paste the token from the DuckDNS page at the prompt and press Return. Nothing shows while you paste:
 
 ```bash
 read -rs "TOKEN?DuckDNS token: "
+```
+
+A `read` pasted together with the lines after it can take the next line as its answer, so every prompt on this page has a block of its own. Then send the token to AWS. It goes through stdin, so it is never in a process list or the shell history:
+
+```bash
 printf '%s' "$TOKEN" | aws ssm put-parameter --name /shopops/cloud-week/duckdns-token --type SecureString --overwrite --value file:///dev/stdin > /dev/null
 unset TOKEN
 ```
@@ -387,7 +392,17 @@ Within a minute the DuckDNS page shows the instance's IP, the same as `terraform
 aws ssm get-parameter --name /shopops/cloud-week/sealing-key/tls.crt --with-decryption --query Parameter.Value --output text > /tmp/shopops-cloud.crt
 git switch main && git pull --ff-only && git switch -c cloud-week-sealed
 DB=$(openssl rand -hex 24 | tr -d '\n' | kubeseal --raw --cert /tmp/shopops-cloud.crt --namespace shopops --name shopops-db)
+```
+
+On its own, then paste the webhook URL at the prompt:
+
+```bash
 read -rs "SLACK_URL?Slack webhook URL: "
+```
+
+Then:
+
+```bash
 SLACK=$(printf '%s' "$SLACK_URL" | kubeseal --raw --cert /tmp/shopops-cloud.crt --namespace shopops --name shopops-slack)
 unset SLACK_URL
 sed -i '' -e "s|sealedPassword: \"\"|sealedPassword: \"$DB\"|" -e "s|sealedWebhookURL: \"\"|sealedWebhookURL: \"$SLACK\"|" k8s/helm/shopops/values-cloud.yaml
@@ -448,7 +463,7 @@ ID=$(terraform -chdir=infra/cloud-week output -raw instance_id)
 aws ssm start-session --target "$ID"
 ```
 
-On the instance every command needs `sudo`, and `kubectl` works as on the laptop: `sudo kubectl get pods -A`. `exit` closes the session.
+The prompt shows where you are: `$` on the instance, while the Mac's ends in `%`. On the instance every command needs `sudo`, and `kubectl` works as on the laptop: `sudo kubectl get pods -A`. On the Mac, `kubectl` reaches the laptop's cluster, not this one. `exit` closes the session. A session opened before a [rebuild](#rebuild-the-server) stops working; open a new one.
 
 ### Follow the first boot
 
@@ -504,17 +519,73 @@ date -u
 terraform -chdir=infra/cloud-week apply -replace=aws_instance.k3s
 ```
 
-Terraform shows its plan and asks for `yes`: only `aws_instance.k3s` may be replaced. The first boot then runs again ([follow it](#follow-the-first-boot)), DuckDNS moves to the new IP, and the saved Sealed Secrets key opens the sealed values in Git. The database starts empty: [restore it from S3](#restore-from-s3).
+Terraform shows its plan and asks for `yes`: the plan must end with `1 to add, 0 to change, 1 to destroy`, and only `aws_instance.k3s` may be replaced. The new instance starts from the newest Ubuntu 24.04 image, so its `ami` changes too. The first boot then runs again ([follow it](#follow-the-first-boot)), DuckDNS moves to the new IP, the saved Sealed Secrets key opens the sealed values in Git, and cert-manager gets a new certificate. On the Mac, this waits until the shop answers over HTTPS and prints the time:
+
+```bash
+until curl -fsS -o /dev/null https://shopops-zaid.duckdns.org/readyz 2>/dev/null; do sleep 15; done; date -u
+```
+
+The database starts empty: [restore it from S3](#restore-from-s3).
+
+Each rebuild asks Let's Encrypt for a new certificate for the same name, and Let's Encrypt issues at most 5 of those in 7 days ([rate limits](https://letsencrypt.org/docs/rate-limits/)). Launch day and the drill used 2.
 
 ### Restore from S3
 
-Every hour the instance copies new dumps to S3. Once Argo CD has synced `shopops-cloud` on a rebuilt server, so that the `db-backups` volume exists, on the instance:
+Every hour the instance copies new dumps to S3. On a rebuilt server the `db-backups` volume does not exist at first: k3s's `local-path` storage creates a volume only when a pod mounts it, and the backup job does not run until 08:00 UTC. So once the shop answers over HTTPS, on the instance, start a pod that only mounts it:
+
+```bash
+sudo kubectl -n shopops apply -f - <<'EOF'
+apiVersion: v1
+kind: Pod
+metadata:
+  name: bind-db-backups
+spec:
+  restartPolicy: Never
+  containers:
+    - name: bind
+      image: postgres:16-alpine
+      command: ["ls", "-l", "/backups"]
+      volumeMounts:
+        - name: backups
+          mountPath: /backups
+  volumes:
+    - name: backups
+      persistentVolumeClaim:
+        claimName: db-backups
+EOF
+```
+
+The shell prints `> ` for every pasted line; that is harmless. When `sudo kubectl -n shopops get pvc db-backups` shows `Bound`, a few seconds later, copy the dumps back. It lists them:
 
 ```bash
 sudo shopops-fetch-backups
 ```
 
-It lists the dumps it copied back. Then follow [Restore the live database](#restore-the-live-database) on the instance, with `sudo kubectl` in place of `kubectl`.
+Then restore the newest one. These are the steps of [Restore the live database](#restore-the-live-database), with `sudo` and without the silence, because the instance has no `amtool`. Stop the API:
+
+```bash
+sudo kubectl -n shopops scale deployment api --replicas=0
+sudo kubectl -n shopops wait --for=delete pod -l app=api --timeout=60s
+```
+
+Restore. For an older dump, first create `db-restore-file` as in step 2 of [Restore the live database](#restore-the-live-database). The log names the dump, shows the number of products before and after, and ends with `RESTORE DONE`:
+
+```bash
+JOB=restore-$(date +%Y%m%d-%H%M)
+sudo kubectl -n shopops create job --from=cronjob/db-restore "$JOB"
+sleep 10; sudo kubectl -n shopops logs -f "job/$JOB"
+```
+
+Start the API again and clean up:
+
+```bash
+sudo kubectl -n shopops scale deployment api --replicas=2
+sudo kubectl -n shopops rollout status deployment api
+sudo kubectl -n shopops delete pod bind-db-backups
+sudo kubectl -n shopops delete configmap db-restore-file --ignore-not-found
+```
+
+Everything written after the dump is lost. If the API stays down for more than about 3 minutes, `ShopOpsApiUnavailable` reaches Slack and resolves once the API is back. In the drill on 19 December these steps took 6½ minutes, and the whole recovery 12 min 55 s ([results](cloud-week.md#results)).
 
 ### At the end of the week
 
