@@ -71,6 +71,8 @@ So the cloud week, and the `terraform destroy` at its end, have to happen before
 
 ## The cloud week: what it will cost
 
+> **Update, 24 December:** the week ran from 15 to 22 December and came to about $17.50, calculated from the hours used ([results](cloud-week.md#cost)). Everything it created has been removed. The estimate below is unchanged.
+
 The plan: for one week, run the same chart with Argo CD and the monitoring stack on k3s on one EC2 instance in us-east-1, then destroy everything.
 
 New accounts on the Free plan can use these instance types: `t3.micro`, `t3.small`, `t4g.micro`, `t4g.small`, `c7i-flex.large` and `m7i-flex.large`. The micro and small types (1–2 GB) are too small for Argo CD and kube-prometheus-stack on top of the app, and `c7i-flex.large` has 4 GB, so the choice is `m7i-flex.large` (2 vCPUs, 8 GB).

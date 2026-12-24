@@ -596,9 +596,11 @@ terraform -chdir=infra/cloud-week destroy
 aws ssm describe-parameters --parameter-filters "Key=Name,Option=BeginsWith,Values=/shopops/cloud-week" --query 'Parameters[].Name'
 ```
 
-`destroy` asks for `yes`, and the second command must print `[]`. Then run the region scan from the [cost report](cost-report.md#checking-it-again), point the DuckDNS name back at `127.0.0.1` and create a new token on duckdns.org, and stop the uptime check:
+`destroy` asks for `yes`, and the second command must print `[]`. Then run the region scan from the [cost report](cost-report.md#checking-it-again), point the DuckDNS name back at `127.0.0.1` on duckdns.org, and stop the uptime check. Keep the name: a deleted one can be taken by anyone, and this repository links to it.
 
 ```bash
 gh workflow disable uptime.yml
 gh variable delete SHOP_URL
 ```
+
+`destroy` also deletes the cloud's Sealed Secrets key, so the sealed values in `values-cloud.yaml` can never be opened again. Before another week, set `sealedPassword` and `sealedWebhookURL` there back to `""` and `environment` to `staging`, as they are now.

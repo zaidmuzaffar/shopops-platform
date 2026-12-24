@@ -122,7 +122,7 @@ The game day measured this path: Slack within 4 minutes of a break, RESOLVED wit
 | Traefik with cert-manager and a local CA | Real HTTPS on `localhost` without a domain | The browser must be told to trust the CA |
 | Sealed Secrets | Secrets can be reviewed and versioned in Git like everything else | Tied to one cluster's key, so the key backup matters |
 | kube-prometheus-stack with Slack | The usual open-source stack, and an alert reaches a phone | Heavy for a laptop; two days of data only |
-| No NAT gateway or load balancer in AWS | They would cost about $33 and $16 a month at list price ([cost report](cost-report.md)) | Nothing runs in AWS yet |
+| No NAT gateway or load balancer in AWS | They would cost about $33 and $16 a month at list price ([cost report](cost-report.md)) | One server is a single point of failure; the [cloud week](cloud-week.md) needed neither |
 | OIDC for CI | No long-lived AWS keys to leak or rotate | The role has to be set up in Terraform first |
 | Images built on the laptop | No registry needed, works offline | What runs locally is not the image CI scanned |
 
@@ -136,14 +136,14 @@ The cluster runs in Docker Desktop's virtual machine, which stops while the Mac 
 
 ## The cloud week
 
-Before the AWS Free plan ends (about 20 March 2027), ShopOps will run for one week on k3s on a single EC2 instance in this VPC, then be destroyed. The [cost report](cost-report.md#the-cloud-week-what-it-will-cost) has the estimate: about $17.50 from the credits. What changes:
+From 15 to 22 December 2026 ShopOps ran for one week on k3s on a single EC2 instance in this VPC, and was then destroyed. It cost about $17.50 of credits. What was different from the laptop:
 
-- The cluster pulls the images CI pushed to GHCR instead of images built on the laptop.
-- The backups are also copied to S3, off the machine.
-- The instance gets a public IPv4 address behind the `web` security group that Terraform already has, which lets in only HTTP and HTTPS.
-- At the end: `terraform destroy` and a scan of every region, so that nothing is left running.
+- The cluster pulled the images CI pushed to GHCR instead of images built on the laptop.
+- The backups were also copied to S3, off the machine.
+- The instance had a public IPv4 address behind the `web` security group that Terraform already has, which lets in only HTTP and HTTPS.
+- At the end: `terraform destroy` and a scan of every region, so that nothing was left running.
 
-The full plan, and later its results, is in [cloud-week.md](cloud-week.md).
+The plan and the measured results are in [cloud-week.md](cloud-week.md).
 
 ## Further reading
 

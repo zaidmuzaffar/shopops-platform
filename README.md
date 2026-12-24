@@ -50,10 +50,18 @@ The [architecture document](docs/architecture.md) explains each part, how a chan
 | 6 | Observability: `/metrics`, Prometheus, Grafana dashboard, alert rules | ✅ |
 | 7 | Security & reliability: backups with a restore test, sealed secrets, TLS, k6 load test | ✅ |
 | 8 | Docs and operations: architecture, runbook, incident postmortem, game day, cost report, alerts to Slack | ✅ |
+| ☁️ | [Cloud week](docs/cloud-week.md): the same platform on AWS for 7 days, one lost server, then removed | ✅ |
 
 Every finished phase is tagged (`phase-0` … `phase-8`). Open a tag on GitHub to see the repository exactly as it was at that point.
 
-**What it costs.** Nothing so far. The cluster runs on the laptop, CI and images are free for a public repository, and AWS is paid from Free Tier credits: $5.30 of $140 used, almost all of it by disks left over from a course before ShopOps, found and deleted while writing the [cost report](docs/cost-report.md). The report also covers what keeps it free, what a week in the cloud will cost, and what the same platform would cost a company.
+**The cloud week.** From 15 to 22 December 2026 the platform ran on AWS: k3s on one EC2 instance, deployed by Argo CD from this repository, with a Let's Encrypt certificate and backups in S3. Measured ([all results](docs/cloud-week.md#results)):
+
+- **Recovery:** the server was destroyed on purpose, and the shop and its data were back in 12 min 55 s.
+- **Load:** 5,375 requests from Pakistan to Virginia, none failed, p95 255 ms.
+- **Cost:** about $17.50 of free credits, calculated from the hours used.
+- **Cleanup:** all 11 resources destroyed, and nothing from the week left in any region.
+
+**What it costs.** Nothing paid so far. The cluster runs on the laptop, CI and images are free for a public repository, and AWS is paid from Free Tier credits: about $17.50 for the cloud week, and $5.30 before it, almost all of that by disks left over from a course before ShopOps, found and deleted while writing the [cost report](docs/cost-report.md). The report also covers what keeps it free, what a week in the cloud costs, and what the same platform would cost a company.
 
 ## The app
 

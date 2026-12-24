@@ -1,6 +1,6 @@
 # Cloud week
 
-> **Status:** plan, written on 9 December 2026. The results are added to this document during and after the week.
+> **Status:** done. The week ran from 15 to 22 December 2026 and everything it created has been removed; the [results](#results) are at the end. The plan above them is kept as written on 9 December.
 
 | | |
 |---|---|
@@ -136,21 +136,21 @@ The daily backup job runs unchanged in the cluster. The instance itself copies t
 ## After the week
 
 - `terraform destroy` in `infra/cloud-week/`, then the region scan and a check that the three parameters are gone.
-- Point the DuckDNS name away and create a new token, then remove `SHOP_URL`.
+- Point the DuckDNS name away, then remove `SHOP_URL`.
 - The main configuration (VPC, CI role, budget) costs nothing and stays until it is removed before the Free plan ends.
 
 ## Results
 
-Times are UTC. Uptime, cost and leftovers follow after the week ends on 22 December.
+Times are UTC.
 
 | Measurement | Result |
 |---|---|
 | Setup time | 47 min, nearly all of it one-time work by hand; the first boot itself took 3 min 28 s |
 | Recovery after losing the server | 12 min 55 s until the old products were back; the shop answered over HTTPS after 6 min 23 s |
 | Speed over the internet | 5,375 requests, none failed, p95 255 ms, of which about 218 ms is the distance |
-| Uptime | After the week |
-| Cost | After the week |
-| Leftovers | After the week |
+| Uptime | 29 of 29 checks passed, but GitHub ran only about 4% of the planned checks, so this is not an uptime percentage |
+| Cost | About $17.50 of credits, calculated from the hours used at list price; still to be checked against the invoice in January |
+| Leftovers | 0 instances, disks and addresses from the cloud week |
 
 ### Setup, 15 December
 
@@ -195,6 +195,28 @@ Recovery took **12 min 55 s**: 6 min 23 s until the shop answered over HTTPS, wi
 
 Almost all of each response time is the distance: the fastest request, 218 ms, is about one round trip between Pakistan and Virginia. Taking that away leaves roughly 18 ms of the server's own time at the median and 37 ms at p95, an estimate. On the laptop, with no network in between, p95 was 8 ms. The test also made fewer requests per second than on the laptop (about 50) for the same reason: each shopper waits for its two answers and then pauses for 1 s, so a round took 1.47 s instead of about 1 s. The server was not the limit.
 
+### Uptime, 15 to 22 December
+
+GitHub ran the check 29 times while the instance was up, and all 29 passed. One every 15 minutes would have been about 670. The gaps between checks were 5 hours at the median and 20 hours at the longest.
+
+So the result says that the shop answered every time it was asked, and little about the hours in between. The recovery drill shows the hole: the shop was down for about 6 minutes on 19 December and no check noticed, because the nearest ones ran at 08:39 and 16:49. The first check after the week, at 10:40 on 22 December, failed as it should: the instance had stopped itself.
+
+### Cost
+
+| Item | Used | Price | Cost |
+|---|---|---|---|
+| `m7i-flex.large` | 167.9 hours | $0.0958 per hour | $16.09 |
+| Public IPv4 address | 167.9 hours | $0.005 per hour | $0.84 |
+| EBS gp3 root disk, 30 GB | 174.6 hours, until `destroy` | $0.08 per GB-month | $0.56 |
+| S3 copies of the backups | a few KB | $0.023 per GB-month | under $0.01 |
+| **Total** | | | **about $17.50, from the credits** |
+
+This is a calculation, not the bill: hours used times list price. It matches the estimate because the week ran exactly as long as planned.
+
+### Leftovers, 22 December
+
+The instance stopped itself at the time set in `week_ends_at` (05:24:27). At about 12:05 `terraform destroy` removed all 11 resources, the check for parameters under `/shopops/cloud-week` printed `[]`, and the backup bucket was gone. The scan of every region found nothing from the cloud week except the instance itself, already `terminated`. It also listed resources in other regions from other practice in the same AWS account, which are not part of ShopOps.
+
 ### Findings
 
 - **The backups volume needs a pod before a restore.** k3s's `local-path` storage creates a volume only when a pod first mounts it, so on a rebuilt server there is nothing for `shopops-fetch-backups` to copy into until the first backup at 08:00. The runbook said the volume would exist once Argo CD had synced; [Restore from S3](runbook.md#restore-from-s3) now starts a small pod first.
@@ -202,4 +224,4 @@ Almost all of each response time is the distance: the fastest request, 218 ms, i
 - **No `amtool` on the instance.** The laptop's restore silences an alert with `amtool`; the cloud's restore steps now leave it out.
 - **Let's Encrypt counts rebuilds.** Every rebuild asks for a new certificate for the same name, and Let's Encrypt issues at most 5 of those in 7 days, so "a rebuild counts as a renewal" in the risk table does not make rebuilds free. The week used 2.
 - **A rebuild brings a newer Ubuntu.** The drill's plan showed a new image: a new instance starts from Canonical's newest Ubuntu 24.04, while `ignore_changes = [ami]` keeps an ordinary `apply` from replacing the server for that reason alone.
-- **The uptime check ran far less often than scheduled.** On `*/15`, GitHub ran it 16 times from 15 to 19 December, all green, instead of about 400. [GitHub's documentation](https://docs.github.com/en/actions/using-workflows/events-that-trigger-workflows#schedule) says scheduled runs are delayed when it is busy, most of all at the start of every hour, and that some may be dropped. On 19 December the schedule moved to minutes 7, 22, 37 and 52.
+- **The uptime check ran far less often than scheduled.** On `*/15`, GitHub ran it 16 times from 15 to 19 December, all green, instead of about 400. [GitHub's documentation](https://docs.github.com/en/actions/using-workflows/events-that-trigger-workflows#schedule) says scheduled runs are delayed when it is busy, most of all at the start of every hour, and that some may be dropped. On 19 December the schedule moved to minutes 7, 22, 37 and 52, which hardly helped: one run every 5 hours instead of every 7. A scheduled workflow is not an uptime monitor; next time a service built for it should do the checking.
